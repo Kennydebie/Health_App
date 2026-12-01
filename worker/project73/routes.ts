@@ -412,9 +412,10 @@ export async function applyCartPlan(db: D1Database, userId: string, plan: Shoppi
     for (const operation of diff.operations) {
       try {
         if (!await store.renewAccountLease(db, userId, 'cart', lease, 3 * 60_000)) throw new PicnicIntegrationError('checkout_issue', 'De synchronisatie is onderbroken. Controleer het mandje voordat je opnieuw probeert.');
-        const latest = countCartLines(await adapter.getCart());
+        const latestCart = await adapter.getCart();
+        const latest = countCartLines(latestCart);
         // A person may edit the cart while this run is working. Preserve that adjustment.
-        if ((latest[operation.productId] ?? 0) !== (snapshot[operation.productId] ?? 0)) {
+        if (latestCart.cartId !== cart.cartId || (latest[operation.productId] ?? 0) !== (snapshot[operation.productId] ?? 0)) {
           failure = 'Je mandje veranderde tijdens het bijwerken. Je wijziging is behouden; vernieuw de lijst.';
           break;
         }
@@ -440,7 +441,7 @@ export async function applyCartPlan(db: D1Database, userId: string, plan: Shoppi
     }
     const now = new Date().toISOString();
     const updated: ShoppingPlan = { ...plan, cartApplied, cartSyncedAt: now, updatedAt: now };
-    await store.saveCartOwnership(db, userId, { counts: cartApplied, observedCounts: countCartLines(after), cartId: `${adapter.source}:${after.cartId ?? 'unknown'}`, uncertain: Boolean(failure || mismatches.length || before.cartId !== after.cartId) });
+    await store.saveCartOwnership(db, userId, { counts: cartApplied, observedCounts: countCartLines(after), cartId: `${adapter.source}:${after.cartId ?? 'unknown'}`, uncertain: Boolean(failure || mismatches.length || cart.cartId !== after.cartId) });
     await store.saveShoppingPlan(db, userId, updated);
     const result: CartApplyResult = { status: failure || mismatches.length ? 'partial' : 'synced', applied, mismatches, failure, cart: after, plan: updated, source: adapter.source };
     await store.finishSyncOperation(db, options.operationId, failure ? 'failed' : 'completed', result);
