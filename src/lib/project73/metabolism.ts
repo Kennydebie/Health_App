@@ -115,11 +115,13 @@ export function recommendTargets(
   const plannedRate = remainingKg === 0 ? 0 : settings.pace === 'timeframe' ? timeframeRate : targetRate;
 
   const floor = minimumCalories(input.sex);
-  const rawKcal = tdee - deficitForKgPerWeek(plannedRate);
+  // Conservative product guardrails: a deadline never forces a crash diet.
+  const automaticDeficit = Math.min(deficitForKgPerWeek(plannedRate), tdee * 0.15, 500);
+  const rawKcal = tdee - automaticDeficit;
   const suggestedKcal = round(Math.max(floor, Math.min(tdee, rawKcal)), 50);
 
-  // Protein: about 1.9 g per kg goal body weight, never below 1.6 g per kg current weight.
-  const suggestedProtein = round(Math.max(input.goalWeightKg * 1.9, input.weightKg * 1.6 * 0.97), 5);
+  // Practical muscle-retention target; rounded food amounts are estimates.
+  const suggestedProtein = round(Math.max(input.goalWeightKg * 1.9, input.weightKg * 1.6), 5);
   const suggestedFat = round(Math.max((suggestedKcal * 0.27) / 9, input.weightKg * 0.6), 5);
   const suggestedCarbs = Math.max(0, round((suggestedKcal - suggestedProtein * 4 - suggestedFat * 9) / 4, 5));
   const suggestedFiber = Math.max(30, round((suggestedKcal / 1000) * 14, 1));
@@ -138,7 +140,7 @@ export function recommendTargets(
   if (remainingKg === 0) warnings.push({ code: 'goal_reached', severity: 'info', message: 'Je zit op of onder je streefgewicht. Overweeg onderhoudscalorieën.' });
   if (dailyDeficit > tdee * 0.25) warnings.push({ code: 'aggressive_deficit', severity: 'warning', message: `Een tekort van ${nl(dailyDeficit)} kcal per dag is meer dan 25% van je geschatte verbruik. Dat vergroot de kans op spierverlies, honger en terugval.` });
   if (active.kcal < floor) warnings.push({ code: 'below_minimum', severity: 'warning', message: `Minder dan ${nl(floor)} kcal per dag is zonder begeleiding niet aan te raden.` });
-  if (active.kcal < bmr) warnings.push({ code: 'below_bmr', severity: 'warning', message: `Je doel ligt onder je geschatte ruststofwisseling (${nl(bmr)} kcal). Dat is erg streng.` });
+  if (active.kcal < bmr * 0.85) warnings.push({ code: 'below_bmr', severity: 'warning', message: `Je doel ligt ruim onder je geschatte rustverbruik (${nl(bmr)} kcal). Controleer dit met een diëtist. Rustverbruik is op zichzelf geen vaste minimuminname.` });
   if (expectedKgPerWeek > input.weightKg * 0.01) warnings.push({ code: 'fast_rate', severity: 'warning', message: `Meer dan 1% lichaamsgewicht per week (${nl(expectedKgPerWeek, 2)} kg) is snel. Kies liever 0,25–0,5 kg per week.` });
   if (remainingKg > 0 && timeframeRate < minRate) warnings.push({ code: 'slow_timeframe', severity: 'info', message: `Je tijdspad van ${nl(settings.timeframeMonths)} maanden vraagt maar ${nl(timeframeRate, 2)} kg per week. Met ${nl(active.kcal)} kcal ga je waarschijnlijk sneller.` });
   if (active.protein < input.weightKg * 1.4) warnings.push({ code: 'low_protein', severity: 'warning', message: 'Je eiwitdoel is laag om spiermassa te behouden tijdens afvallen (richtlijn 1,6–2,2 g per kg).' });
@@ -146,18 +148,19 @@ export function recommendTargets(
 
   const assumptions = [
     `Ruststofwisseling volgens Mifflin-St Jeor: 10 × ${nl(input.weightKg, 1)} kg + 6,25 × ${nl(input.heightCm)} cm − 5 × ${nl(input.age)} jaar ${input.sex === 'male' ? '+ 5' : '− 161'} = ${nl(bmr)} kcal.`,
-    `Dagelijks verbruik = ruststofwisseling × activiteitsfactor ${nl(settings.activityFactor, 2)} = ${nl(tdee)} kcal. Dit is een schatting; je echte verbruik kan 10% hoger of lager liggen.`,
-    `1 kg lichaamsgewicht ≈ ${nl(KCAL_PER_KG)} kcal. Een tekort van ${nl(Math.max(0, dailyDeficit))} kcal per dag geeft dus ongeveer ${nl(expectedKgPerWeek, 2)} kg per week.`,
+    `Dagelijks verbruik = ruststofwisseling × activiteitsfactor ${nl(settings.activityFactor, 2)} = ${nl(tdee)} kcal. De band van ±15% laat onzekerheid zien en is geen gemeten betrouwbaarheidsinterval.`,
+    `Je geschatte tekort is ${nl(Math.max(0, dailyDeficit))} kcal per dag. Het rustige startadvies begrenst dit op 15% van het geschatte verbruik en maximaal 500 kcal.`,
+    `De prognose gebruikt grofweg ${nl(KCAL_PER_KG)} kcal per kg. Vocht, stofwisseling en activiteit veranderen; de datum is geen belofte.`,
     `Eiwit: ongeveer 1,9 g per kg streefgewicht om spiermassa te beschermen (${nl(active.protein)} g).`,
     'Vet: ongeveer 27% van je calorieën; koolhydraten vullen de rest aan.',
     'Vezels: minstens 30 g per dag. Groente en fruit: 250 g groente en 2 stuks fruit (Schijf van Vijf).',
-    'Na 3–4 weken wegen vergelijkt de app je echte trend met deze schatting en past de prognose aan.',
+    'Weeg één keer per week onder gelijke omstandigheden. Pas na zes meetweken en voldoende volledig geregistreerde dagen komt er eventueel een klein voorstel; jij past dat toe.',
   ];
 
   return {
     bmr,
     tdee,
-    maintenanceRange: [round(tdee * 0.96, 10), round(tdee * 1.04, 10)],
+    maintenanceRange: [round(tdee * 0.85, 10), round(tdee * 1.15, 10)],
     suggested,
     active,
     vegetablesGrams: 250,
@@ -176,9 +179,9 @@ export function recommendTargets(
 
 export const DEFAULT_METABOLIC_SETTINGS: MetabolicSettings = {
   version: 1,
-  activityFactor: 1.25,
+  activityFactor: 1.2,
   timeframeMonths: 12,
-  previousGoalWeightKg: 75,
+  previousGoalWeightKg: null,
   pace: 'target',
   desiredLossKgPerWeek: [0.25, 0.5],
   strengthSessionsPerWeek: 2,

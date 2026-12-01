@@ -121,7 +121,19 @@ export interface CartSnapshot {
   mts: number | null;
   minimumOrderValueCents: number | null;
   selectedSlotId: string | null;
+  /** Sum of fees reported by Picnic (delivery/service fees, credits); undefined when unknown. */
+  feesCents?: number | null;
+  /** Deposits (statiegeld) reported by Picnic; undefined when unknown. */
+  depositCents?: number | null;
   source: ProductSource;
+}
+
+/** One completed Picnic order, read from the delivery history (picnic-api delivery.getDelivery). */
+export interface CompletedPurchase {
+  id: string;
+  deliveryId: string;
+  deliveredAt: string;
+  lines: Array<{ productId: string; name: string; count: number; unitQuantity: string }>;
 }
 
 export interface CartOperation {

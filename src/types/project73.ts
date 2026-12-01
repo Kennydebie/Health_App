@@ -3,11 +3,16 @@
  * These live in the account payload (AppData v13) next to the existing Project 75 records.
  * Picnic credentials, cart operations and order attempts are server-only (see worker/project73).
  */
+import type { FoodPlannerState } from './foodPlanner';
 
 export type MealSlot = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 export type IngredientUnit = 'g' | 'ml' | 'piece';
-export type CookingMethod = 'no_cook' | 'oven' | 'airfryer' | 'pan' | 'microwave' | 'stovetop';
-export type GroceryCategory = 'zuivel' | 'vlees_vis' | 'eieren' | 'brood_granen' | 'groente' | 'fruit' | 'diepvries' | 'houdbaar' | 'smeersels' | 'kruiden_olie' | 'overig';
+export type CookingMethod = 'no_cook' | 'oven' | 'airfryer' | 'pan' | 'microwave' | 'stovetop' | 'grill' | 'one_pan' | 'slow';
+export type Cuisine = 'nederlands' | 'italiaans' | 'mediterraan' | 'grieks' | 'mexicaans' | 'midden_oosters' | 'spaans' | 'frans' | 'noord_afrikaans' | 'indiaas' | 'koreaans' | 'japans' | 'thais' | 'vietnamees' | 'amerikaans' | 'scandinavisch' | 'georgisch' | 'peruaans' | 'internationaal';
+export type FlavorProfile = 'fris' | 'romig' | 'pittig' | 'kruidig' | 'rokerig' | 'zoetzuur' | 'umami' | 'citrus' | 'kruiden' | 'mild' | 'hartig' | 'aards';
+/** quick ≈ ≤30 min total, adventurous = more work or unusual technique/flavours. */
+export type RecipeComplexity = 'quick' | 'normal' | 'adventurous';
+export type GroceryCategory = 'zuivel' | 'vlees_vis' | 'eieren' | 'brood_granen' | 'groente' | 'fruit' | 'diepvries' | 'houdbaar' | 'smeersels' | 'kruiden_olie' | 'overig' | 'dranken' | 'huishouden';
 
 export type Allergen = 'gluten' | 'lactose' | 'melk' | 'ei' | 'vis' | 'schaaldieren' | 'pinda' | 'noten' | 'soja' | 'sesam' | 'selderij' | 'mosterd' | 'sulfiet' | 'lupine' | 'weekdieren';
 export type DietTag = 'vlees' | 'vis' | 'gevogelte' | 'rund' | 'varken' | 'zuivel' | 'ei' | 'vegetarisch' | 'veganistisch';
@@ -53,6 +58,8 @@ export interface Ingredient {
   staple?: boolean;
   /** Rounding step for planned amounts in the ingredient unit. */
   roundTo: number;
+  /** Household products: one unit is one consumer package, whatever the package text says. */
+  countAsPackages?: boolean;
   /** Typical days the opened product stays good; used for waste estimates. */
   shelfLifeDays: number;
   /** Search terms for supermarket matching, most specific first (Dutch). */
@@ -87,8 +94,25 @@ export interface Recipe {
   batchFriendly: boolean;
   tags: string[];
   image?: string;
-  source: 'builtin' | 'custom' | 'ai';
+  source: 'builtin' | 'custom' | 'ai' | 'web';
   createdAt?: string;
+  // ── Food planner metadata (optional so existing custom recipes stay valid) ──
+  cuisine?: Cuisine;
+  flavors?: FlavorProfile[];
+  /** Main protein ingredient id (e.g. 'zalmfilet'), used by the variety engine. */
+  mainProtein?: string;
+  /** Main carbohydrate ingredient id, or null for low-carb meals. */
+  carbBase?: string | null;
+  complexity?: RecipeComplexity;
+  /** Portions one cooking session yields (mealprep). Defaults to 1. */
+  yieldServings?: number;
+  /** Safe to freeze cooked portions. */
+  freezable?: boolean;
+  /** The weekly "less healthy" meal. */
+  treat?: boolean;
+  /** Only for recipes found online: the page the recipe came from (never invented). */
+  sourceUrl?: string;
+  sourceName?: string;
 }
 
 export type PlannedMealStatus = 'planned' | 'eaten' | 'skipped' | 'replaced';
@@ -112,6 +136,14 @@ export interface PlannedMeal {
   /** The food log entry that records the actual intake. */
   consumedFoodLogId?: string;
   replacementNote?: string;
+  /** Extra portions cooked with this meal for later (mealprep): bought with it, eaten later or frozen. */
+  extraServings?: number;
+  /** What the extra portions are for. */
+  extraUse?: 'lunch_next_day' | 'dinner_later' | 'freeze';
+  /** Eaten from a frozen portion: no groceries needed. */
+  fromFreezerId?: string;
+  /** Meal before the groceries arrive: uses stock, freezer or leftovers. */
+  beforeDelivery?: boolean;
   updatedAt: string;
 }
 
@@ -207,6 +239,8 @@ export interface VerifiedNutrition {
 }
 
 export interface Project73Data {
+  /** AI Food Planner (schema v14): cycles, history, inventory, freezer, feedback, taste profile. */
+  foodPlanner: FoodPlannerState;
   upgradeNotice: UpgradeNotice | null;
   /** Nutrition labels of matched Picnic products, per ingredient. Replaces reference estimates. */
   verifiedNutrition: Record<string, VerifiedNutrition>;

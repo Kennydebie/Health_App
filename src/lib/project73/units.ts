@@ -71,7 +71,8 @@ export function parsePackageSize(text: string | null | undefined): PackageQuanti
  * Usable amount of one package, expressed in the ingredient's own unit. Applies package yield
  * (drained cans) and converts between grams, millilitres and pieces where the ingredient allows.
  */
-export function packageCoverage(pkg: PackageQuantity, ingredient: Pick<Ingredient, 'unit' | 'gramsPerPiece' | 'densityGPerMl' | 'packageYield'>): number | null {
+export function packageCoverage(pkg: PackageQuantity, ingredient: Pick<Ingredient, 'unit' | 'gramsPerPiece' | 'densityGPerMl' | 'packageYield' | 'countAsPackages'>): number | null {
+  if (ingredient.countAsPackages) return 1;
   const yieldFactor = ingredient.packageYield ?? 1;
   if (ingredient.unit === 'g') {
     const grams = pkg.grams

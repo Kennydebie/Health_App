@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { AppShell, type Page } from './components/AppShell';
 import { useAppData } from './state/useAppData';
 import { useShopping } from './state/useShopping';
+import { useFoodPlanner } from './state/useFoodPlanner';
 import type { SessionTemplateId } from './types/models';
 import { PageSkeleton } from './components/Visuals';
 import { DataMigrationModal } from './features/DataBackups';
@@ -11,6 +12,7 @@ import { toDateKey } from './lib/date';
 import { weightOverview } from './lib/project73/selectors';
 
 const DashboardPage = lazy(() => import('./features/p73/DashboardPage').then((module) => ({ default: module.DashboardPage })));
+const FoodPlannerPage = lazy(() => import('./features/p73/FoodPlannerPage').then((module) => ({ default: module.FoodPlannerPage })));
 const MealPlanPage = lazy(() => import('./features/p73/MealPlanPage').then((module) => ({ default: module.MealPlanPage })));
 const ShoppingPage = lazy(() => import('./features/p73/ShoppingPage').then((module) => ({ default: module.ShoppingPage })));
 const ProgressHub = lazy(() => import('./features/p73/ProgressHub').then((module) => ({ default: module.ProgressHub })));
@@ -26,9 +28,10 @@ function initialCheckoutAttempt() {
 export default function App() {
   const controller = useAppData();
   const shopping = useShopping(controller);
+  const planner = useFoodPlanner(controller);
   const [checkoutReturn, setCheckoutReturn] = useState<string | null>(initialCheckoutAttempt);
   const [page, setPage] = useState<Page>(() => checkoutReturn ? 'shopping' : 'dashboard');
-  const [subTabs, setSubTabs] = useState<Record<Page, SubTab>>({ dashboard: '', plan: 'plan', shopping: '', progress: 'overview', settings: 'profile' });
+  const [subTabs, setSubTabs] = useState<Record<Page, SubTab>>({ dashboard: '', planner: 'overview', plan: 'plan', shopping: '', progress: 'overview', settings: 'profile' });
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [profileDirty, setProfileDirty] = useState(false);
   const [progressVisit, setProgressVisit] = useState(0);
@@ -73,7 +76,8 @@ export default function App() {
   return <>
     <AppShell page={page} setPage={(next) => navigate(next)} name={controller.data.profile.name} subtitle={subtitle}>
       <Suspense fallback={<PageSkeleton />}>
-        {page === 'dashboard' ? <DashboardPage controller={controller} shopping={shopping} navigate={navigate} onStartWorkout={startWorkout} /> : null}
+        {page === 'dashboard' ? <DashboardPage controller={controller} shopping={shopping} planner={planner} navigate={navigate} onStartWorkout={startWorkout} /> : null}
+        {page === 'planner' ? <FoodPlannerPage controller={controller} planner={planner} shopping={shopping} tab={subTabs.planner} setTab={(tab: string) => setSub('planner', tab)} /> : null}
         {page === 'plan' ? <MealPlanPage controller={controller} shopping={shopping} navigate={navigate} tab={subTabs.plan} setTab={(tab: string) => setSub('plan', tab)} /> : null}
         {page === 'shopping' ? <ShoppingPage controller={controller} shopping={shopping} navigate={navigate} intent={subTabs.shopping} clearIntent={() => setSub('shopping', '')} checkoutReturn={checkoutReturn} clearCheckoutReturn={() => setCheckoutReturn(null)} /> : null}
         {page === 'progress' ? <ProgressHub key={progressVisit} controller={controller} tab={subTabs.progress} setTab={(tab: string) => setSub('progress', tab)} activeSessionId={activeSessionId} setActiveSessionId={setActiveSessionId} onStartWorkout={startWorkout} navigate={navigate} /> : null}

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
-import { ChartNoAxesCombined, House, Settings2, ShoppingBasket, Sparkles, UtensilsCrossed } from 'lucide-react';
+import { CalendarSync, ChartNoAxesCombined, House, Settings2, ShoppingBasket, Sparkles, UtensilsCrossed } from 'lucide-react';
 
-export type Page = 'dashboard' | 'plan' | 'shopping' | 'progress' | 'settings';
+export type Page = 'dashboard' | 'planner' | 'plan' | 'shopping' | 'progress' | 'settings';
 
 interface AppShellProps {
   page: Page;
@@ -13,6 +13,7 @@ interface AppShellProps {
 
 const navItems = [
   { id: 'dashboard' as const, label: 'Dashboard', short: 'Vandaag', Icon: House },
+  { id: 'planner' as const, label: 'Food Planner', short: 'Planner', Icon: CalendarSync },
   { id: 'plan' as const, label: 'Mijn voedingsplan', short: 'Plan', Icon: UtensilsCrossed },
   { id: 'shopping' as const, label: 'Boodschappen', short: 'Boodschap', Icon: ShoppingBasket },
   { id: 'progress' as const, label: 'Mijn voortgang', short: 'Voortgang', Icon: ChartNoAxesCombined },

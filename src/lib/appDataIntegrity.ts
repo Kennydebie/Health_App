@@ -1,5 +1,6 @@
 import { createInitialData } from '../data/initialData';
 import type { AppData } from '../types/models';
+import { mergeFoodPlanner } from './foodPlanner/merge';
 
 const CORE_COLLECTION_KEYS = [
   'foodLog', 'nutritionTargetHistory', 'nutritionDayRecords', 'favorites', 'recentFoodIds', 'savedMeals',
@@ -71,6 +72,14 @@ export function validateAppData(value: unknown) {
     if (!isRecord(value.metabolicSettings)) errors.push('Metabolic settings are missing.');
     if (!isRecord(value.planningPreferences)) errors.push('Planning preferences are missing.');
     if (Array.isArray(value.mealPlans) && value.mealPlans.some((plan) => !isRecord(plan) || !Array.isArray(plan.meals) || plan.meals.length > 500)) errors.push('Meal plans are invalid.');
+  }
+  if (version >= 14) {
+    const planner = value.foodPlanner;
+    if (!isRecord(planner) || !isRecord(planner.settings) || !isRecord(planner.taste)) errors.push('Food planner is invalid.');
+    else for (const key of ['cycles', 'history', 'inventory', 'questions', 'freezer', 'feedback', 'signals', 'runs']) {
+      if (!Array.isArray(planner[key])) errors.push(`foodPlanner.${key} must be a list.`);
+      else if ((planner[key] as unknown[]).length > 5_000) errors.push(`foodPlanner.${key} contains too many records.`);
+    }
   }
   if (typeof value.weeklyCardioTarget !== 'number' || value.weeklyCardioTarget < 0 || value.weeklyCardioTarget > 2_000) errors.push('Weekly cardio target is invalid.');
   return { valid: errors.length === 0, errors };
@@ -223,6 +232,7 @@ export function mergeAppData(remoteInput: AppData, localInput: AppData): MergeRe
     customRecipes: merge(remote.customRecipes ?? [], local.customRecipes ?? [], (item) => item.id),
     pantry: mergeByUpdatedAt(remote.pantry ?? [], local.pantry ?? []),
     favoriteRecipeIds: [...new Set([...(remote.favoriteRecipeIds ?? []), ...(local.favoriteRecipeIds ?? [])])],
+    foodPlanner: mergeFoodPlanner(remote.foodPlanner, local.foodPlanner),
   };
   return { data, duplicates, conflicts };
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { getIngredient } from '../../data/project73/ingredients';
 import type { MealPlan, Recipe } from '../../types/project73';
 import type { CartLine, ProductCandidate } from '../../types/shopping';
-import { buildShoppingItem, choosePackages, consolidateRequirements, rankCandidates, termMatches } from './grocery';
+import { buildShoppingItem, choosePackages, consolidateRequirements, isAcceptableProduct, rankCandidates, termMatches } from './grocery';
 import { convertAmount, packageCoverage, parsePackageSize } from './units';
 import { mealNutrition, roundAmount, scaleRecipe } from './recipeMath';
 import { computeCartDiff, verifyCart } from './cartSync';
@@ -165,5 +165,22 @@ describe('cart synchronisation', () => {
     const cart: CartLine[] = [{ productId: 's2', name: 'Skyr', count: 1, priceCents: 199 }];
     const diff = computeCartDiff(cart, desired, {}, { countExistingItems: false });
     expect(diff.targetCounts.s2).toBe(3);
+  });
+});
+
+describe('fresh tomatoes are not matched to tinned products', () => {
+  it('rejects tomatenblokjes and tomatenpuree for fresh tomatoes but accepts cherrytomaten', () => {
+    const tomaat = getIngredient('tomaat')!;
+    expect(isAcceptableProduct(tomaat, { name: 'Tomatenblokjes', brand: null })).toBe(false);
+    expect(isAcceptableProduct(tomaat, { name: 'Tomatenpuree', brand: null })).toBe(false);
+    expect(isAcceptableProduct(tomaat, { name: 'Cherrytomaten', brand: null })).toBe(true);
+  });
+
+  it('rejects compound words that only contain a reject term (poeder, water, kool)', () => {
+    expect(isAcceptableProduct(getIngredient('paprika')!, { name: 'Gerookt paprikapoeder', brand: null })).toBe(false);
+    expect(isAcceptableProduct(getIngredient('citroen')!, { name: 'Bruiswater met citroen', brand: null })).toBe(false);
+    expect(isAcceptableProduct(getIngredient('bloem')!, { name: 'Bloemkool', brand: null })).toBe(false);
+    expect(isAcceptableProduct(getIngredient('bruiswater_citroen')!, { name: 'Tonijnstukken in water', brand: null })).toBe(false);
+    expect(isAcceptableProduct(getIngredient('paprika')!, { name: 'Paprika rood', brand: null })).toBe(true);
   });
 });

@@ -3,7 +3,7 @@ import { buildShoppingItem, conflictingAllergens, desiredCartLines, finalizeItem
 import { computeCartDiff, syncIdempotencyKey, verifyCart } from '../../src/lib/project73/cartSync';
 import { cartPreviewSchema, cartSyncSchema, checkoutAttemptSchema, checkoutSettingsSchema, checkoutStartSchema, deleteAccountSchema, loginSchema, prepareShoppingSchema, selectSlotSchema, updateShoppingItemSchema, verifyCodeSchema } from '../../src/lib/project73/apiSchemas';
 import type { Allergen } from '../../src/types/project73';
-import type { IngredientRequirement, ProductCandidate, ProductDetails, ShoppingItem, ShoppingPlan } from '../../src/types/shopping';
+import type { CartSnapshot, IngredientRequirement, ProductCandidate, ProductDetails, ShoppingItem, ShoppingPlan } from '../../src/types/shopping';
 import type { D1Database } from '../dataStore';
 import { decryptSecret, encryptionConfigured, encryptSecret, sha256Hex } from './crypto';
 import { isSameSite, json, mapWithConcurrency, rateLimited, readBody } from './http';
@@ -46,7 +46,7 @@ function secretContext(userId: string) {
   return `project73:picnic:${userId}`;
 }
 
-function errorResponse(error: unknown) {
+export function errorResponse(error: unknown) {
   if (error instanceof PicnicIntegrationError) {
     const status = error.kind === 'auth' ? 401 : error.kind === 'rate_limited' ? 429 : error.kind === 'not_found' ? 404 : error.kind === 'checkout_issue' ? 409 : 502;
     const code = error.kind === 'auth' ? 'picnic_reauth_required' : `picnic_${error.kind}`;
@@ -55,9 +55,9 @@ function errorResponse(error: unknown) {
   return json({ code: 'internal_error', message: 'Er ging iets mis. Probeer het opnieuw.' }, 500);
 }
 
-interface ResolvedAdapter { adapter: PicnicAdapter; mode: Mode; demo: boolean }
+export interface ResolvedAdapter { adapter: PicnicAdapter; mode: Mode; demo: boolean }
 
-async function resolveAdapter(env: Project73Env, deps: Project73Deps, userId: string, allowDemo: boolean): Promise<ResolvedAdapter | Response> {
+export async function resolveAdapter(env: Project73Env, deps: Project73Deps, userId: string, allowDemo: boolean): Promise<ResolvedAdapter | Response> {
   const mode = picnicMode(env);
   const mock = deps.mockAdapter ?? createMockAdapter;
   if (mode === 'mock') return { adapter: mock(userId), mode, demo: true };
@@ -72,7 +72,7 @@ async function resolveAdapter(env: Project73Env, deps: Project73Deps, userId: st
   return { adapter: live({ authKey, deviceId: integration.device_id, countryCode: countryCode(env) }), mode, demo: false };
 }
 
-async function markExpiredOnAuthError(env: Project73Env, userId: string, error: unknown) {
+export async function markExpiredOnAuthError(env: Project73Env, userId: string, error: unknown) {
   if (error instanceof PicnicIntegrationError && error.kind === 'auth' && env.DB) await store.updateIntegrationFields(env.DB, userId, { status: 'expired' });
 }
 
@@ -218,7 +218,7 @@ async function cachedDetails(env: Project73Env, userId: string, adapter: PicnicA
   return details;
 }
 
-async function itemForRequirement(env: Project73Env, userId: string, adapter: PicnicAdapter, requirement: IngredientRequirement, options: { mode: 'balanced' | 'cheapest'; staplesAtHome: boolean; allergens: Allergen[] }): Promise<ShoppingItem> {
+export async function itemForRequirement(env: Project73Env, userId: string, adapter: PicnicAdapter, requirement: IngredientRequirement, options: { mode: 'balanced' | 'cheapest'; staplesAtHome: boolean; allergens: Allergen[] }): Promise<ShoppingItem> {
   const ingredient = getIngredient(requirement.ingredientId);
   const fallback: ShoppingItem = { ingredientId: requirement.ingredientId, name: requirement.name, unit: requirement.unit, neededAmount: requirement.amount, pantryAmount: requirement.pantryAmount, netAmount: requirement.netAmount, status: 'no_match', lines: [], alternatives: [], purchasedAmount: 0, surplusAmount: 0, costCents: 0, consumedCostCents: 0, wasteRisk: 'none', manual: false, nutritionVerified: false, meals: requirement.meals, note: 'Onbekend ingrediënt.' };
   if (!ingredient) return fallback;
@@ -368,16 +368,42 @@ async function cartSync(request: Request, env: Project73Env, deps: Project73Deps
     if (existing.status === 'in_progress') return json({ code: 'sync_in_progress', message: 'Je mandje wordt al bijgewerkt.' }, 409);
     return json({ code: 'sync_failed_before', message: 'Deze synchronisatie mislukte eerder. Bekijk de wijzigingen opnieuw.' }, 409);
   }
-  const applied: Array<{ productId: string; action: 'add' | 'remove'; count: number }> = [];
+  try {
+    const result = await applyCartPlan(db, userId, context.plan, context.adapter, { countExistingItems: body.value.countExistingItems, operationId });
+    return json(result);
+  } catch (error) {
+    await markExpiredOnAuthError(env, userId, error);
+    return errorResponse(error);
+  }
+}
+
+export interface CartApplyResult {
+  status: 'synced' | 'partial';
+  applied: Array<{ productId: string; action: 'add' | 'remove'; count: number }>;
+  mismatches: Array<{ productId: string; expected: number; actual: number }>;
+  failure: string | null;
+  cart: CartSnapshot;
+  plan: ShoppingPlan;
+  source: ShoppingPlan['source'];
+}
+
+/**
+ * Brings the Picnic cart to the plan's quantities (target-based, so a repeat never doubles items)
+ * and records which units the app placed. Only units the app added earlier can be removed;
+ * products the user added themselves are never touched. Never starts checkout.
+ * The caller must have claimed `operationId` with store.claimSyncOperation.
+ */
+export async function applyCartPlan(db: D1Database, userId: string, plan: ShoppingPlan, adapter: PicnicAdapter, options: { countExistingItems: boolean; operationId: string }): Promise<CartApplyResult> {
+  const applied: CartApplyResult['applied'] = [];
   try {
     // Always recompute from a fresh cart read: target-based, so a repeat never doubles quantities.
-    const cart = await context.adapter.getCart();
-    const diff = computeCartDiff(cart.lines, desiredCartLines(context.plan), context.plan.cartApplied, { countExistingItems: body.value.countExistingItems });
+    const cart = await adapter.getCart();
+    const diff = computeCartDiff(cart.lines, desiredCartLines(plan), plan.cartApplied, { countExistingItems: options.countExistingItems });
     let failure: string | null = null;
     for (const operation of diff.operations) {
       try {
-        if (operation.action === 'add') await context.adapter.addToCart(operation.productId, operation.count);
-        else await context.adapter.removeFromCart(operation.productId, operation.count);
+        if (operation.action === 'add') await adapter.addToCart(operation.productId, operation.count);
+        else await adapter.removeFromCart(operation.productId, operation.count);
         applied.push({ productId: operation.productId, action: operation.action, count: operation.count });
       } catch (error) {
         failure = error instanceof PicnicIntegrationError ? error.message : 'Onbekende fout';
@@ -385,7 +411,7 @@ async function cartSync(request: Request, env: Project73Env, deps: Project73Deps
         break;
       }
     }
-    const after = await context.adapter.getCart();
+    const after = await adapter.getCart();
     const mismatches = verifyCart(after.lines, diff.targetCounts);
     const afterCounts = new Map<string, number>();
     for (const line of after.lines) afterCounts.set(line.productId, (afterCounts.get(line.productId) ?? 0) + line.count);
@@ -396,15 +422,14 @@ async function cartSync(request: Request, env: Project73Env, deps: Project73Deps
       if (ours > 0) cartApplied[productId] = ours;
     }
     const now = new Date().toISOString();
-    const updated: ShoppingPlan = { ...context.plan, cartApplied, cartSyncedAt: now, updatedAt: now };
+    const updated: ShoppingPlan = { ...plan, cartApplied, cartSyncedAt: now, updatedAt: now };
     await store.saveShoppingPlan(db, userId, updated);
-    const result = { status: failure || mismatches.length ? 'partial' : 'synced', applied, mismatches, failure, cart: after, plan: updated, source: context.adapter.source };
-    await store.finishSyncOperation(db, operationId, failure ? 'failed' : 'completed', result);
-    return json(result);
+    const result: CartApplyResult = { status: failure || mismatches.length ? 'partial' : 'synced', applied, mismatches, failure, cart: after, plan: updated, source: adapter.source };
+    await store.finishSyncOperation(db, options.operationId, failure ? 'failed' : 'completed', result);
+    return result;
   } catch (error) {
-    await store.finishSyncOperation(db, operationId, 'failed', { applied, error: error instanceof Error ? error.message : 'unknown' });
-    await markExpiredOnAuthError(env, userId, error);
-    return errorResponse(error);
+    await store.finishSyncOperation(db, options.operationId, 'failed', { applied, error: error instanceof Error ? error.message : 'unknown' });
+    throw error;
   }
 }
 

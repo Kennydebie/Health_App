@@ -14,11 +14,20 @@ import { formatAmount } from '../../lib/project73/recipeMath';
 import { dayLabel, nlNumber, shortDate } from '../../lib/project73/format';
 import type { MealSlot, PlannedMeal } from '../../types/project73';
 import { EatenControls } from './MealRow';
+import { replacePlannerMeal } from '../../lib/foodPlanner/actions';
+import { plannerState } from '../../lib/foodPlanner/cycle';
+import type { AppData } from '../../types/models';
+
+/** Meals of a Food Planner cycle are replaced by the cycle engine (variety, budget, signals). */
+function isCycleMeal(data: AppData, mealId: string) {
+  const plan = data.mealPlans.find((item) => item.meals.some((meal) => meal.id === mealId));
+  return Boolean(plan && plannerState(data).cycles.some((cycle) => cycle.mealPlanId === plan.id));
+}
 import { Notice, TargetBar } from './ui';
 
 const FoodPage = lazy(() => import('../FoodPage').then((module) => ({ default: module.FoodPage })));
 
-const METHOD_LABELS: Record<string, string> = { no_cook: 'Zonder koken', oven: 'Oven', airfryer: 'Airfryer', pan: 'Pan', microwave: 'Magnetron', stovetop: 'Kookplaat' };
+const METHOD_LABELS: Record<string, string> = { no_cook: 'Zonder koken', oven: 'Oven', airfryer: 'Airfryer', pan: 'Pan', microwave: 'Magnetron', stovetop: 'Kookplaat', grill: 'Grillpan', one_pan: 'Eén pan', slow: 'Langzaam garen' };
 
 function availabilityFor(shopping: ShoppingController, ingredientId: string) {
   const item = shopping.plan?.items.find((entry) => entry.ingredientId === ingredientId);
@@ -71,7 +80,7 @@ function MealCard({ meal, controller, shopping, onChoose }: { meal: PlannedMeal;
             <button type="button" disabled={!editable || leftover} onClick={() => controller.apply(setMealServings(meal.id, meal.servings + 0.25))} aria-label="Grotere portie">+</button>
           </div>
           <button type="button" className="p73-btn ghost small" disabled={!editable} aria-pressed={meal.locked} onClick={() => controller.apply(toggleMealLock(meal.id))}>{meal.locked ? <Lock size={14} /> : <LockOpen size={14} />}{meal.locked ? 'Vast' : 'Vastzetten'}</button>
-          <button type="button" className="p73-btn ghost small" disabled={!editable || meal.locked} onClick={() => controller.apply(replacePlannedMeal(meal.id, today))}><Shuffle size={14} />Vervang</button>
+          <button type="button" className="p73-btn ghost small" disabled={!editable || meal.locked} onClick={() => controller.apply(isCycleMeal(data, meal.id) ? replacePlannerMeal(meal.id) : replacePlannedMeal(meal.id, today))}><Shuffle size={14} />Vervang</button>
           <button type="button" className="p73-btn ghost small" disabled={!editable || meal.locked} onClick={onChoose}><Search size={14} />Kies zelf</button>
         </div>
         <EatenControls meal={meal} controller={controller} />

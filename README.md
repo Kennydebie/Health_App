@@ -2,12 +2,13 @@
 
 **AI-voedingscoach en automatische Picnic-boodschappen.** Vertel de app je doel; hij rekent je dagdoelen uit, maakt een praktisch maaltijdplan, zoekt de producten bij Picnic en zet je mandje klaar. Jij controleert en keurt goed.
 
-Project 73 is the upgrade of the existing *Project 75* app in this repository. The goal moved from 75 kg to 73 kg (75 kg is kept as a milestone), the interface is Dutch, and meal planning, grocery optimisation and a Picnic integration were added. All existing data and features (workout logger, adaptive training planner, FitDays import, progress photos, backups) are preserved.
+Project 73 is the upgrade of the existing *Project 75* app in this repository. The goal weight is 75 kg, the interface is Dutch, and meal planning, grocery optimisation and a Picnic integration were added. All existing data and features (workout logger, adaptive training planner, FitDays import, progress photos, backups) are preserved.
 
 ## What it does
 
 | Page | Purpose |
 | --- | --- |
+| **Food Planner** | Every 3 days (from 1 Dec 2026) a full menu, drinks and only-when-needed household products, a prepared Picnic cart and an evening delivery proposal. Tabs: Overzicht, Voorraad, Diepvries, Geschiedenis, Favorieten, Smaakvoorkeuren, Instellingen. Never orders or pays; see [`docs/food-planner.md`](docs/food-planner.md). |
 | **Dashboard** | Current (trend) weight, kg lost, remaining, progress %, expected goal date, today's meals with one-tap **Gegeten**, planned vs eaten intake, grocery status, training of the day. Buttons **Plan mijn maaltijden** and **Bereid boodschappen voor**. |
 | **Mijn voedingsplan** | 3- or 7-day plans: breakfast, lunch, dinner and 0–2 snacks per day around the calorie and protein target. Replace, lock, regenerate a day, adjust portions, favourites, reuse earlier meals, leftovers, ingredients in grams, simple steps, availability per ingredient. The existing food log is under *Logboek*. |
 | **Boodschappen** | Consolidated list (pantry subtracted) → real product search → package-aware choice (450 g need → one 500 g pack) → alternatives and swap suggestions that use up surplus or save money → cart diff preview → idempotent cart sync → delivery slot → order approval or official Picnic handoff. |
@@ -19,7 +20,7 @@ Project 73 is the upgrade of the existing *Project 75* app in this repository. T
 
 - **Client:** React 19 + TypeScript + Vite, Recharts, lucide-react, existing CSS design system extended with `src/project73.css` (light/dark/system theme).
 - **Server:** one Cloudflare Worker (`worker/`) on OpenAI Sites. Picnic, shopping plans, cart operations, checkout and the assistant run here only.
-- **Storage:** Cloudflare D1. Account data stays in the existing `project75_user_data` payload (now schema v13 with meal plans, pantry, targets, preferences). Server-authoritative Picnic data lives in new tables (`drizzle/0002_project73_shopping.sql`): integrations (encrypted auth key), shopping plans, cart sync operations (idempotency keys), order attempts, product cache. R2 stores progress photos.
+- **Storage:** Cloudflare D1. Account data stays in the existing `project75_user_data` payload (now schema v13 with meal plans, pantry, targets, preferences). Server-authoritative Picnic data lives in new tables (`drizzle/0002_project73_shopping.sql`): integrations (encrypted auth key), shopping plans, cart sync operations (idempotency keys), order attempts, product cache; `drizzle/0003_food_planner_runs.sql` adds the planner run log. A Worker cron (`23 4-21 * * *`) runs the 3-day Food Planner. R2 stores progress photos.
 - **Validation:** Zod on every new endpoint and for AI output.
 - **Deterministic engines** (`src/lib/project73/`): metabolism, weight trend, progress coach, recipe maths, meal planner, units/package parser, grocery matching, optimizer, cart diff. AI never produces numbers.
 
@@ -41,7 +42,7 @@ To use your real Picnic account locally, copy `.env.example` to `.dev.vars`, set
 ```bash
 pnpm build          # type-checks client, Worker and shared code, then builds
 pnpm lint
-pnpm test           # Vitest: 31 files, unit + Worker integration tests (mocked Picnic, SQLite-backed D1)
+pnpm test           # Vitest: 33 files, unit + Worker integration tests (mocked Picnic, SQLite-backed D1)
 pnpm test:e2e       # Playwright primary journey on desktop + iPhone (demo adapter); see below
 ```
 
@@ -72,10 +73,11 @@ Optional. `AI_PROVIDER=openai` (default, uses `OPENAI_API_KEY`) or `anthropic` (
 
 ## Deployment (OpenAI Sites / Cloudflare)
 
-1. `pnpm build` — produces `dist/` including `dist/.openai/hosting.json` and the D1 migrations in `dist/.openai/drizzle/` (0000–0002).
+1. `pnpm build` — produces `dist/` including `dist/.openai/hosting.json` and the D1 migrations in `dist/.openai/drizzle/` (0000–0003).
 2. Set the Worker secrets: `PICNIC_TOKEN_ENCRYPTION_KEY`, optionally `OPENAI_API_KEY`/`ANTHROPIC_API_KEY`, `FITDAYS_SESSION_SECRET`, `USDA_API_KEY`; variables `PICNIC_MODE=live`, `PICNIC_CHECKOUT_ENABLED=false`.
-3. Publish through Codex/Sites as before. All schema statements are `CREATE … IF NOT EXISTS`, and the Worker also ensures them at runtime, so a new deployment initialises safely.
-4. Existing accounts are upgraded on first load (v12 → v13): goal 75 → 73 kg, age 29 → 30, untouched default targets recalculated, edited targets kept as overrides with a suggestion card. No history is changed.
+3. Publish through Codex/Sites as before. `wrangler.jsonc` declares the planner cron; if the host ignores Cron Triggers, the planner still runs when the app is opened on a cycle day.
+4. Publish note: the planner needs a connected Picnic account to fill the real cart; without it the cycle is planned and marked *needs attention*. All schema statements are `CREATE … IF NOT EXISTS`, and the Worker also ensures them at runtime, so a new deployment initialises safely.
+5. Existing accounts are upgraded on first load (v12 → v15): the goal stays 75 kg (accounts that an earlier version had moved to 73 kg automatically are restored to 75 kg), age 29 → 30, untouched default targets recalculated, edited targets kept as overrides with a suggestion card. No history is changed.
 
 ## Features that need real credentials or manual verification
 
