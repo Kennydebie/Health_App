@@ -50,10 +50,10 @@ export function useFoodPlanner(controller: AppController) {
   }, [refreshResearch, signedIn]);
 
   useEffect(() => {
-    if (busy !== 'research' || !signedIn) return;
+    if ((busy !== 'research' && !researchStatus?.runInProgress) || !signedIn) return;
     const timer = window.setInterval(() => { void refreshResearch(true); }, 8000);
     return () => window.clearInterval(timer);
-  }, [busy, refreshResearch, signedIn]);
+  }, [busy, refreshResearch, researchStatus?.runInProgress, signedIn]);
 
   const call = useCallback(async (kind: PlannerBusy, action: () => Promise<PlannerResult>, quiet = false) => {
     if (busyRef.current) return null;

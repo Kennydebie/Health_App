@@ -126,7 +126,9 @@ export function prepareCycleInput(data: AppData, options: CreateCycleOptions) {
   const nowIso = options.now.toISOString();
   const today = amsterdamDate(options.now);
   const initial = plannerState(data);
-  const recipesList = [...allRecipes(data), ...(options.discovered ?? []).filter((recipe) => !data.customRecipes.some((item) => item.id === recipe.id))];
+  const stored = allRecipes(data);
+  const storedIds = new Set(stored.map((recipe) => recipe.id));
+  const recipesList = [...stored, ...(options.discovered ?? []).filter((recipe) => !storedIds.has(recipe.id))];
   const recipeMap = new Map(recipesList.map((recipe) => [recipe.id, recipe]));
   const overrides = nutritionOverrides(data);
   // 1. Bring history up to date with what happened in earlier cycles.
@@ -165,13 +167,16 @@ export function createCycle(data: AppData, options: CreateCycleOptions): Created
     questionIds: [],
     noveltyShare: result.noveltyShare,
     uniqueMealShare: result.variety.withinCycleDistinctShare,
+    culinaryDiscovery: result.discovery,
     nutritionWarnings: result.validation.issues.map((issue) => `${issue.date}: ${issue.message}`),
     discovery: options.discovery ?? { searched: false, provider: null, found: 0, note: 'Online receptzoeker niet gebruikt.' },
     notes: [...result.notes],
     delivery: null,
   };
   // 5–6. Inventory check and only the necessary questions.
-  const customRecipes = [...data.customRecipes, ...(options.discovered ?? []).filter((recipe) => !data.customRecipes.some((item) => item.id === recipe.id))].slice(-160);
+  const selectedRecipeIds = new Set(plan.meals.map((meal) => meal.recipeId));
+  const storedRecipeIds = new Set(allRecipes(data).map((recipe) => recipe.id));
+  const customRecipes = [...data.customRecipes, ...(options.discovered ?? []).filter((recipe) => selectedRecipeIds.has(recipe.id) && !storedRecipeIds.has(recipe.id))];
   const { requirements, questions, staplesAdded } = cycleRequirements({ ...data, customRecipes }, state, plan, cycle, today);
   const householdQuestions = household.flatMap((item) => item.question ? [item.question] : []);
   const openQuestions = state.questions.filter((question) => !question.answer);

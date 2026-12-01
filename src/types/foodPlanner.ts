@@ -5,6 +5,7 @@
  */
 import type { Cuisine, FlavorProfile, CookingMethod, MealSlot, NutritionTotals } from './project73';
 import type { ResearchSettings } from './research';
+import type { CulinaryDiscovery, CulinaryPremium } from './culinary';
 
 export type InventoryLocation = 'koelkast' | 'vriezer' | 'kast' | 'kruiden' | 'dranken' | 'huishouden';
 export type InventoryStatus = 'present' | 'probably_present' | 'probably_out' | 'out' | 'unknown';
@@ -200,6 +201,8 @@ export interface DeliveryProposal {
 
 export type CycleStatus = 'planned' | 'cart_ready' | 'cart_partial' | 'needs_attention' | 'ordered' | 'completed';
 export interface PlanningCycle {
+  culinaryDiscovery?: CulinaryDiscovery;
+  culinaryPremium?: CulinaryPremium;
   /** = startDate; one cycle per start date (idempotency). */
   id: string;
   startDate: string;

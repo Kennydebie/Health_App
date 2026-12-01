@@ -23,6 +23,7 @@ import type { Cuisine } from '../../types/project73';
 import type { DeliverySlotView } from '../../types/shopping';
 import { Notice, SignInLink, Spinner, Stat } from './ui';
 import { ResearchPanel } from './ResearchPanel';
+import { CulinaryPanel } from './CulinaryPanel';
 
 const TABS = [
   { id: 'overview', label: 'Overzicht' },
@@ -30,6 +31,7 @@ const TABS = [
   { id: 'freezer', label: 'Diepvries' },
   { id: 'history', label: 'Geschiedenis' },
   { id: 'favorites', label: 'Favorieten' },
+  { id: 'knowledge', label: 'Ontdekkingen' },
   { id: 'taste', label: 'Smaakvoorkeuren' },
   { id: 'settings', label: 'Instellingen' },
 ] as const;
@@ -275,6 +277,7 @@ function Overview({ controller, planner, shopping }: { controller: AppController
   return (
     <div className="p73-grid">
       <div className="p73-span-12"><ResearchPanel planner={planner} /></div>
+      <div className="p73-span-12"><CulinaryPanel knowledge={planner.researchStatus?.culinary} compact /></div>
       <div className="p73-span-7 p73-stack" style={{ gap: 18 }}>
         {cycle ? <article className="p73-card">
           <div className="p73-card-head">
@@ -479,6 +482,7 @@ export function FoodPlannerPage({ controller, planner, shopping, tab, setTab }: 
       {active === 'freezer' ? <FreezerTab controller={controller} /> : null}
       {active === 'history' ? <HistoryTab controller={controller} /> : null}
       {active === 'favorites' ? <FavoritesTab controller={controller} /> : null}
+      {active === 'knowledge' ? <CulinaryPanel knowledge={planner.researchStatus?.culinary} /> : null}
       {active === 'taste' ? <TasteTab controller={controller} /> : null}
       {active === 'settings' ? <SettingsTab controller={controller} planner={planner} /> : null}
     </section>

@@ -60,6 +60,8 @@ function basket() {
   const calls = { add: 0, remove: 0 };
   const adapter = {
     source: 'picnic' as const,
+    async search() { return [{ productId: 'app-chicken', name: 'Kipfilet', brand: null, unitQuantity: '500 g', priceCents: 100, originalPriceCents: null, unitPriceText: null, imageUrl: null, isUnavailable: false, maxCount: 20, boughtBefore: false, promoLabel: null, source: 'picnic' as const }]; },
+    async productDetails() { return null; },
     async getCart(): Promise<CartSnapshot> { const lines = [...counts].filter(([, count]) => count > 0).map(([productId, count]) => ({ productId, name: productId, count, priceCents: 100 })); return { lines, totalCents: lines.reduce((sum, line) => sum + line.count * 100, 0), totalCount: lines.reduce((sum, line) => sum + line.count, 0), mts: 1, minimumOrderValueCents: null, selectedSlotId: null, source: 'picnic' }; },
     async addToCart(id: string, count: number) { calls.add += 1; counts.set(id, (counts.get(id) ?? 0) + count); },
     async removeFromCart(id: string, count: number) { calls.remove += 1; counts.set(id, (counts.get(id) ?? 0) - count); },

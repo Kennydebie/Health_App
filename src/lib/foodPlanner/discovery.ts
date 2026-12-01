@@ -11,7 +11,7 @@ import type { IngredientLookup } from '../project73/recipeMath';
 
 export const MAX_DISCOVERED_PER_CYCLE = 18;
 
-const CUISINES = ['nederlands', 'italiaans', 'mediterraan', 'grieks', 'mexicaans', 'midden_oosters', 'spaans', 'frans', 'noord_afrikaans', 'indiaas', 'koreaans', 'japans', 'thais', 'vietnamees', 'amerikaans', 'scandinavisch', 'georgisch', 'peruaans', 'internationaal'] as const;
+const CUISINES = ['nederlands', 'italiaans', 'mediterraan', 'grieks', 'mexicaans', 'midden_oosters', 'turks', 'spaans', 'frans', 'noord_afrikaans', 'indiaas', 'koreaans', 'japans', 'thais', 'vietnamees', 'amerikaans', 'scandinavisch', 'georgisch', 'peruaans', 'internationaal'] as const;
 const FLAVORS = ['fris', 'romig', 'pittig', 'kruidig', 'rokerig', 'zoetzuur', 'umami', 'citrus', 'kruiden', 'mild', 'hartig', 'aards'] as const;
 const METHODS = ['no_cook', 'oven', 'airfryer', 'pan', 'microwave', 'stovetop', 'grill', 'one_pan', 'slow'] as const;
 
@@ -71,10 +71,10 @@ export const DISCOVERY_JSON_SCHEMA = {
 export function normalizeUrl(value: string) {
   try {
     const url = new URL(value);
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password) return null;
     url.hash = '';
     for (const key of [...url.searchParams.keys()]) if (key.startsWith('utm_')) url.searchParams.delete(key);
-    return `${url.hostname.replace(/^www\./, '')}${url.pathname.replace(/\/$/, '')}${url.search}`.toLowerCase();
+    return `${url.hostname.replace(/^www\./, '')}${url.pathname.replace(/\/$/, '')}${url.search}`;
   } catch {
     return null;
   }
@@ -117,7 +117,7 @@ export function validateDiscoveredRecipes(raw: unknown, searchedUrls: string[], 
     if (unknown.length) { rejected.push({ name: input.name, reason: `Onbekende ingrediënten: ${unknown.join(', ')}.` }); continue; }
     const ingredientIds = new Set(input.ingredients.map((item) => item.ingredientId));
     if (ingredientIds.size !== input.ingredients.length) { rejected.push({ name: input.name, reason: 'Ingrediënten worden dubbel genoemd.' }); continue; }
-    if (!lookup(input.mainProtein)) { rejected.push({ name: input.name, reason: 'Onbekende hoofdeiwitbron.' }); continue; }
+    if (!ingredientIds.has(input.mainProtein)) { rejected.push({ name: input.name, reason: 'De hoofdeiwitbron ontbreekt in het recept.' }); continue; }
     if (input.prepMinutes > input.totalMinutes) { rejected.push({ name: input.name, reason: 'Bereidingstijd klopt niet.' }); continue; }
     const ingredients = input.ingredients.map((item) => {
       const ingredient = lookup(item.ingredientId)!;
@@ -144,7 +144,7 @@ export function validateDiscoveredRecipes(raw: unknown, searchedUrls: string[], 
       cuisine: input.cuisine,
       flavors: input.flavors,
       mainProtein: input.mainProtein,
-      carbBase: input.carbBase && lookup(input.carbBase) ? input.carbBase : null,
+      carbBase: input.carbBase && ingredientIds.has(input.carbBase) ? input.carbBase : null,
       complexity: input.totalMinutes <= 30 ? 'quick' : input.totalMinutes >= 55 ? 'adventurous' : 'normal',
       sourceUrl: input.sourceUrl,
       sourceName: input.sourceName,

@@ -88,6 +88,7 @@ export interface ShoppingTotals {
 }
 
 export interface ShoppingPlan {
+  culinaryPremium?: { maxFoodDrinkCents: number; recipeId: string; cycleStart: string };
   id: string;
   mealPlanId: string;
   createdAt: string;

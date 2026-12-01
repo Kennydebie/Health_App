@@ -3,22 +3,25 @@ import { mergeAppData } from '../../src/lib/appDataIntegrity';
 import { budgetMessage, budgetSummary, budgetCategory } from '../../src/lib/foodPlanner/budget';
 import { createCycle, cycleRequirements, prepareCycleInput, plannerState, withPlanner } from '../../src/lib/foodPlanner/cycle';
 import { generateCycleCandidates, scoreCyclePlan, shiftPlan } from '../../src/lib/foodPlanner/cyclePlanner';
+import { analyzeRepertoire30Days } from '../../src/lib/foodPlanner/culinaryMemory';
 import { validatePlanNutrition } from '../../src/lib/foodPlanner/nutritionValidation';
 import { formatSlot, proposalFromSlot, proposeDelivery } from '../../src/lib/foodPlanner/delivery';
 import { upsertInventory } from '../../src/lib/foodPlanner/inventory';
 import { learnFromSignal } from '../../src/lib/foodPlanner/preferences';
-import { amsterdamDate, cycleStartFor, decideRun, zonedParts } from '../../src/lib/foodPlanner/schedule';
+import { amsterdamDate, cycleStartFor, daysBetween, decideRun, zonedParts } from '../../src/lib/foodPlanner/schedule';
 import { nextResearchDate, researchDueSlot } from '../../src/lib/foodPlanner/researchSettings';
 import { normalizeFoodPlanner } from '../../src/lib/foodPlanner/state';
 import { isAcceptableProduct, shoppingTotals } from '../../src/lib/project73/grocery';
 import { packageCoverage, parsePackageSize } from '../../src/lib/project73/units';
 import { allRecipes, nutritionOverrides } from '../../src/lib/project73/selectors';
 import { eligibleRecipes } from '../../src/lib/project73/mealPlanner';
+import { addDays } from '../../src/lib/project73/weightTrend';
 import { APP_DATA_VERSION, restoreGoal75, withProject73Fields } from '../../src/lib/project73/upgrade';
 import type { FoodPlannerState, ImplicitSignal, PlanningCycle, PlanningRunLog } from '../../src/types/foodPlanner';
 import type { AppData } from '../../src/types/models';
 import type { MealPlan, Recipe } from '../../src/types/project73';
 import type { ResearchCandidateScore, ResearchRoundSummary } from '../../src/types/research';
+import type { CulinaryPremium, CulinaryStatus } from '../../src/types/culinary';
 import type { CartSnapshot, CompletedPurchase, IngredientRequirement, ShoppingItem, ShoppingPlan } from '../../src/types/shopping';
 import { DataConflictError, readUserData, writeUserData, type D1Database, type StoredSnapshot } from '../dataStore';
 import type { AssistantEnv } from './assistant';
@@ -26,6 +29,9 @@ import { mapWithConcurrency } from './http';
 import { PicnicIntegrationError, type PicnicAdapter } from './picnicAdapter';
 import { researchRecipes } from './researchAgent';
 import { ResearchClient } from './researchClient';
+import { exploreCulinaryProducts, getCulinaryProductSummary, readCulinaryUnitPrices } from './culinaryProducts';
+import { estimateRecipeCosts, getCulinaryRecipePage, importExistingCulinaryRecipes, readCulinaryPlanningLibrary, recordCatalogRecipeCosts, recordCulinaryCosts, recordCulinaryMeals, rememberCulinaryRecipes } from './culinaryRecipes';
+import { considerCulinaryPremium, shoppingCulinaryPremium } from './culinaryBudget';
 import { applyCartPlan, itemForRequirement, markExpiredOnAuthError, picnicMode, resolveAdapter, type Project73Deps, type Project73Env, type ResolvedAdapter } from './routes';
 import * as store from './store';
 
@@ -100,6 +106,7 @@ interface CartStepInput {
   quotedItems?: ShoppingItem[];
   nutritionPassed?: boolean;
   shoppingId?: string;
+  culinaryPremium?: ShoppingPlan['culinaryPremium'];
 }
 
 function itemProductIds(item: ShoppingItem) {
@@ -171,7 +178,8 @@ export async function buildAndSyncCart(input: CartStepInput): Promise<CartStepRe
   const cartApplied: Record<string, number> = {};
   const priceCheck = budgetSummary({ items, source: adapter.source }, getIngredient, settings.foodBudgetCents);
   const missing = missingItems(items);
-  const blocked = input.nutritionPassed === false ? 'De voedingscontrole vraagt aandacht.' : priceCheck.overBudgetCents > 0 ? 'Eten en drinken komen boven je budget uit.' : missing.length ? `Niet alle producten zijn passend en beschikbaar: ${missing.map((item) => item.name).join(', ')}.` : null;
+  const spendLimit = input.culinaryPremium?.maxFoodDrinkCents ?? settings.foodBudgetCents;
+  const blocked = input.nutritionPassed === false ? 'De voedingscontrole vraagt aandacht.' : priceCheck.foodAndDrinksCents > spendLimit ? 'Eten en drinken komen boven je budget uit.' : missing.length ? `Niet alle producten zijn passend en beschikbaar: ${missing.map((item) => item.name).join(', ')}.` : null;
   const cartAllowed = input.autoCart && !blocked && (!resolved.demo || picnicMode(env) === 'mock');
   if (cartAllowed) {
     const cart = await adapter.getCart();
@@ -200,6 +208,7 @@ export async function buildAndSyncCart(input: CartStepInput): Promise<CartStepRe
     version: input.sameCycle && previous ? previous.version + 1 : 1,
     mode: 'balanced',
     budgetCents: settings.foodBudgetCents,
+    culinaryPremium: input.culinaryPremium,
     items,
     totals: shoppingTotals(items),
     cartApplied,
@@ -217,7 +226,14 @@ export async function buildAndSyncCart(input: CartStepInput): Promise<CartStepRe
 
   const operationId = `sync_${crypto.randomUUID()}`;
   await store.claimSyncOperation(db, { id: operationId, user_id: userId, shopping_plan_id: shopping.id, idempotency_key: `planner:${operationId}`, operations: '[]' });
-  const result = await applyCartPlan(db, userId, shopping, adapter, { countExistingItems: true, operationId });
+  const result = await applyCartPlan(db, userId, shopping, adapter, { countExistingItems: true, operationId }).catch(async (error: unknown) => {
+    if (!(error instanceof PicnicIntegrationError) || error.details?.resolveKey !== 'culinary_fresh_quote_blocked') throw error;
+    return { blocked: true as const, message: error.message, plan: await store.getShoppingPlan(db, userId, shopping.id) ?? shopping };
+  });
+  if ('blocked' in result) {
+    const budget = budgetSummary(result.plan, getIngredient, settings.foodBudgetCents);
+    return { shopping: result.plan, cart: null, status: 'needs_attention', cartNote: result.message, budget, signals, notes: [...notes, budgetMessage(budget)] };
+  }
   const budget = budgetSummary(result.plan, getIngredient, settings.foodBudgetCents, result.cart);
   const added = result.applied.filter((entry) => entry.action === 'add').reduce((sum, entry) => sum + entry.count, 0);
   const cartNote = result.status === 'synced'
@@ -360,7 +376,7 @@ async function finishRound(db: D1Database, userId: string, round: ResearchRoundS
   await saveRound(db, userId, round);
 }
 
-async function compareMenus(env: PlannerEnv, userId: string, data: AppData, options: Parameters<typeof createCycle>[1], resolved: ResolvedAdapter | null, round: ResearchRoundSummary, save: () => Promise<void>) {
+async function compareMenus(env: PlannerEnv, userId: string, data: AppData, options: Parameters<typeof createCycle>[1], resolved: ResolvedAdapter | null, round: ResearchRoundSummary, save: () => Promise<void>, allowPremium: boolean) {
   round.phase = 'comparing';
   await save();
   const { input, state } = prepareCycleInput(data, options);
@@ -368,16 +384,16 @@ async function compareMenus(env: PlannerEnv, userId: string, data: AppData, opti
   const candidates = generateCycleCandidates(input, round.settings.maxCandidatePlans)
     .map((result) => ({ result, base: scoreCyclePlan(result, input) }))
     .sort((a, b) => b.base.total - a.base.total);
-  const trialData = { ...data, customRecipes: [...data.customRecipes, ...(options.discovered ?? [])] };
   const previews = candidates.map(({ result, base }) => {
     const score: ResearchCandidateScore = {
       id: result.candidateId, score: base.total, eligible: base.valid, ...base.metrics,
       foodDrinkCostCents: null, householdCostCents: null, unavailableCount: 0, pricedAt: null,
       recipeIds: result.plan.meals.map((meal) => meal.recipeId),
       mealNames: result.plan.meals.map((meal) => recipes.get(meal.recipeId)?.name ?? meal.recipeId),
+      discovery: result.discovery,
       warnings: [...base.reasons, ...result.validation.issues.map((issue) => issue.message)].slice(0, 12),
     };
-    return { result, score, items: undefined as ShoppingItem[] | undefined, feasible: false };
+    return { result, score, items: undefined as ShoppingItem[] | undefined, feasible: false, premium: undefined as CulinaryPremium | undefined };
   });
   const quoteValid = resolved && (!resolved.demo || picnicMode(env) === 'mock');
   if (quoteValid) {
@@ -385,6 +401,9 @@ async function compareMenus(env: PlannerEnv, userId: string, data: AppData, opti
     await save();
     const deadline = Date.parse(round.startedAt) + round.settings.maxSeconds * 1000;
     const quote = quoteRequirements(env, userId, data, resolved.adapter, deadline);
+    const previousAwardDates = allowPremium && !resolved.demo
+      ? (await store.listResearchRounds(env.DB!, userId, addDays(amsterdamDate(options.now), -16))).flatMap((past) => past.status !== 'failed' && past.culinaryPremium ? [past.culinaryPremium.date] : [])
+      : [];
     // Each speculative cycle uses the untouched stock snapshot. Only the winner reserves leftovers.
     const shortlisted = [...previews].sort((a, b) => Number(b.score.eligible) - Number(a.score.eligible) || b.score.score - a.score.score).slice(0, round.settings.maxPricedPlans);
     // Include a basket with fewer different food products so price research can find real savings.
@@ -393,7 +412,7 @@ async function compareMenus(env: PlannerEnv, userId: string, data: AppData, opti
     if (compact && !shortlisted.includes(compact)) shortlisted[shortlisted.length - 1] = compact;
     for (const candidate of shortlisted) {
       if (Date.now() >= deadline) { round.limitReason ??= 'pricing_time_limit'; break; }
-      const preview = createCycle(trialData, { ...options, selected: candidate.result });
+      const preview = createCycle(data, { ...options, selected: candidate.result });
       try {
         let items = await quote(preview.requirements, 'balanced');
         let summary = budgetSummary({ items, source: resolved.adapter.source }, getIngredient, state.settings.foodBudgetCents);
@@ -407,6 +426,12 @@ async function compareMenus(env: PlannerEnv, userId: string, data: AppData, opti
         const scored = scoreCyclePlan(candidate.result, input, { foodDrinkCostCents: summary.foodAndDrinksCents, unavailableCount: unavailable, wasteCents });
         candidate.items = items;
         candidate.feasible = scored.valid && !unavailable && !summary.overBudgetCents;
+        if (allowPremium && !resolved.demo && scored.valid && !unavailable) {
+          candidate.premium = considerCulinaryPremium({
+            date: options.cycleStart, discovery: candidate.result.discovery, plan: candidate.result.plan, items,
+            foodDrinkCostCents: summary.foodAndDrinksCents, budgetCents: state.settings.foodBudgetCents, previousAwardDates,
+          });
+        }
         Object.assign(candidate.score, { score: scored.total, foodDrinkCostCents: summary.foodAndDrinksCents, householdCostCents: summary.householdCents, unavailableCount: unavailable, pricedAt: new Date().toISOString(), warnings: [...scored.reasons, ...candidate.result.validation.issues.map((issue) => issue.message)].slice(0, 12), priceSource: resolved.adapter.source });
       } catch (error) {
         await markExpiredOnAuthError(env, userId, error);
@@ -415,12 +440,24 @@ async function compareMenus(env: PlannerEnv, userId: string, data: AppData, opti
       }
     }
   }
-  const winner = previews.sort((a, b) => Number(b.feasible) - Number(a.feasible) || Number(b.score.eligible) - Number(a.score.eligible) || Number(Boolean(b.items)) - Number(Boolean(a.items)) || b.score.score - a.score.score)[0];
+  const rank = (candidate: typeof previews[number]) => candidate.feasible && candidate.result.discovery ? 3 : candidate.premium ? 2 : candidate.feasible ? 1 : 0;
+  const winner = previews.sort((a, b) => rank(b) - rank(a) || Number(b.score.eligible) - Number(a.score.eligible)
+    || Number(Boolean(b.items)) - Number(Boolean(a.items)) || Number(Boolean(b.result.discovery)) - Number(Boolean(a.result.discovery)) || b.score.score - a.score.score)[0];
   if (!winner) throw new Error('Geen menu gegenereerd.');
   round.candidates = previews.map((candidate) => candidate.score);
   round.selectedCandidateId = winner.score.id;
   round.selectedMealPlanId = winner.result.plan.id;
   round.selectedRecipeIds = [...new Set(winner.score.recipeIds)];
+  round.culinaryPremium = winner.premium;
+  if (winner.premium) round.notes.push(`Incidentele culinaire uitzondering voor ${winner.premium.name}: €${(winner.premium.cents / 100).toFixed(2).replace('.', ',')} boven het budget, na vergelijking van alternatieve menu’s en verpakkingen.`);
+  if (resolved?.adapter.source === 'picnic') {
+    const costs = new Map<string, { id: string; cents: number }>();
+    for (const candidate of previews) {
+      if (!candidate.items) continue;
+      for (const cost of estimateRecipeCosts(recipes.values(), candidate.items)) if (!costs.has(cost.id)) costs.set(cost.id, cost);
+    }
+    await recordCulinaryCosts(env.DB!, userId, [...costs.values()], new Date().toISOString());
+  }
   return winner;
 }
 
@@ -461,6 +498,7 @@ async function writeWinnerCart(env: PlannerEnv, userId: string, snapshot: Stored
     sameCycle: Boolean(cycle.shoppingPlanId), autoCart: state.settings.autoCart, now: new Date().toISOString(),
     quotedItems: items, nutritionPassed: validPlan && round.candidates.find((item) => item.id === round.selectedCandidateId)?.eligible !== false,
     shoppingId: round.shoppingPlanId,
+    culinaryPremium: shoppingCulinaryPremium(round.culinaryPremium, cycle.id, plan, state.settings.foodBudgetCents),
   });
   const at = new Date().toISOString();
   let nextState = withSignals(state, step.signals, at, data);
@@ -547,15 +585,25 @@ async function runClaimed(env: PlannerEnv, deps: Project73Deps, userId: string, 
 
   try {
     let baseState = state;
-    let discovered: Recipe[] = [];
+    await importExistingCulinaryRecipes(db, userId, data, now);
+    await recordCulinaryMeals(db, userId, data, state);
+    const recentIds = state.history.filter((meal) => Math.abs(daysBetween(meal.eatenOn ?? meal.plannedFor, today)) < state.settings.cooldownDays).map((meal) => meal.recipeId);
+    const before = await readCulinaryPlanningLibrary(db, userId, recentIds);
+    const existing = allRecipes(data);
+    const repertoire = analyzeRepertoire30Days(state.history, new Map([...existing, ...before].map((recipe) => [recipe.id, recipe])), today, getIngredient);
+    const adapter = await resolveAdapter(env, deps, userId, picnicMode(env) === 'mock').catch(() => null);
+    const resolved = adapter instanceof Response ? null : adapter;
+    let discoveries: Recipe[] = [];
     if (round.reservedCostMicrousd && env.OPENAI_API_KEY) {
       try {
         const client = new ResearchClient(env.OPENAI_API_KEY, round, (value) => store.saveResearchRound(db, userId, value), options.fetcher);
-        discovered = await researchRecipes(client, data);
+        const products = resolved?.adapter.source === 'picnic' ? (await getCulinaryProductSummary(db, userId)).products : [];
+        discoveries = await researchRecipes(client, data, { repertoire, known: before, products });
       } catch { round.notes.push('Online onderzoek niet beschikbaar. De opgeslagen receptenbibliotheek wordt gebruikt.'); }
     } else if (!canResearch) round.notes.push('Online onderzoek is uitgeschakeld of OPENAI_API_KEY is niet ingesteld.');
-    const adapter = await resolveAdapter(env, deps, userId, picnicMode(env) === 'mock').catch(() => null);
-    const resolved = adapter instanceof Response ? null : adapter;
+    const remembered = await rememberCulinaryRecipes(db, userId, discoveries, round.sources, existing, now);
+    round.archivedRecipes = remembered.inserted;
+    const discovered = [...new Map([...before, ...remembered.recipes].map((recipe) => [recipe.id, recipe])).values()];
     let delivery: PlanningCycle['delivery'] = null;
     let deliveryNote: string | undefined;
     if (resolved) {
@@ -582,24 +630,39 @@ async function runClaimed(env: PlannerEnv, deps: Project73Deps, userId: string, 
       usableFrom: delivery?.usableFrom ?? null, discovered,
       discovery: {
         searched: round.calls.some((item) => item.webSearchCalls > 0), provider: round.calls.length ? 'openai' : null,
-        found: discovered.length, note: discovered.length ? discovered.length + ' gecontroleerde receptideeën uit online onderzoek.' : 'Opgeslagen receptenbibliotheek gebruikt.',
+        found: discoveries.length, note: discoveries.length ? discoveries.length + ' gecontroleerde receptideeën. ' + remembered.inserted + ' recepten toegevoegd aan de permanente kennisbank.' : 'Opgeslagen receptenbibliotheek gebruikt.',
       },
     };
-    const winner = await compareMenus(env, userId, baseData, cycleOptions, resolved, round, () => saveRound(db, userId, round));
+    const winner = await compareMenus(env, userId, baseData, cycleOptions, resolved, round, () => saveRound(db, userId, round), !existingCycle && decision.run);
+    if (resolved?.adapter.source === 'picnic' && round.reservedCostMicrousd > 0 && Date.now() < Date.parse(round.startedAt) + round.settings.maxSeconds * 1000 - 25_000) {
+      const terms = ['verse maaltijdpakketten', 'kant-en-klare maaltijden', 'koolrabi', 'verse kruiden', 'scholfilet', 'borlottibonen', 'seizoensgroenten', 'tahin'];
+      const offset = Math.floor(daysBetween(state.settings.firstCycleDate, today) / 2) % terms.length;
+      try {
+        const catalog = await exploreCulinaryProducts(db, userId, resolved.adapter, [terms[offset], terms[(offset + 1) % terms.length]], 2);
+        if (catalog.products) round.notes.push(`Picnic-assortiment verkend met ${catalog.queries} zoekopdrachten en ${catalog.products} gevonden producten.`);
+      } catch (error) {
+        await markExpiredOnAuthError(env, userId, error);
+        round.notes.push('De aanvullende verkenning van het Picnic-assortiment kon niet worden afgerond.');
+      }
+    }
+    if (discovered.length && resolved?.adapter.source === 'picnic') {
+      const quotes = await readCulinaryUnitPrices(db, userId, addDays(today, -30));
+      await recordCatalogRecipeCosts(db, userId, discovered, quotes);
+    }
     await saveRound(db, userId, round);
     if (existingCycle || !decision.run) {
       // Research cadence is independent of the three-day menu cadence.
-      const customRecipes = [...baseData.customRecipes, ...discovered.filter((recipe) => !baseData.customRecipes.some((item) => item.id === recipe.id))].slice(-160);
       round.notes.push('Onderzoek bewaard voor de volgende cyclus. Het huidige menu en mandje blijven staan.');
-      await commitData(db, userId, snapshot, { ...baseData, customRecipes }, 'research_library_' + round.id);
+      if (baseState !== state) await commitData(db, userId, snapshot, baseData, 'research_library_' + round.id);
       await finishRound(db, userId, round, 'completed');
       return { outcome: 'created', message: 'Nieuwe onderzoeksronde opgeslagen voor je volgende menu.', cycleStart, snapshot: await readUserData(db, userId) };
     }
     const created = createCycle(baseData, { ...cycleOptions, selected: winner.result });
-    const winnerState = updateCycle(plannerState(created.data), cycleStart, (item) => ({ ...item, researchId: round.id, delivery, deliveryNote, notes: [...item.notes, ...round.notes] }));
+    const winnerState = updateCycle(plannerState(created.data), cycleStart, (item) => ({ ...item, researchId: round.id, culinaryPremium: winner.premium, delivery, deliveryNote, notes: [...item.notes, ...round.notes] }));
     const saved = await writeUserData(db, userId, withPlanner(created.data, winnerState), snapshot.revision, 'research_winner_' + round.id);
     round.phase = 'winner_committed';
     await saveRound(db, userId, round);
+    await recordCulinaryMeals(db, userId, created.data, winnerState).catch(() => undefined);
     try {
       const result = await writeWinnerCart(env, userId, saved, round, resolved, winner.items);
       return { outcome: 'created', cycleStart, ...result };
@@ -632,7 +695,8 @@ export async function runPlanner(env: PlannerEnv, deps: Project73Deps, userId: s
 export async function readResearchStatus(env: PlannerEnv, userId: string, now = new Date()) {
   if (!env.DB) throw new Error('Opslag niet beschikbaar.');
   const snapshot = await readUserData(env.DB, userId);
-  const state = normalizeFoodPlanner(snapshot.data?.foodPlanner);
+  const data = plannerData(snapshot.data);
+  const state = normalizeFoodPlanner(data?.foodPlanner);
   const settings = state.researchSettings;
   const rounds = await store.listResearchRounds(env.DB, userId, '2026-01-01');
   const monthStart = researchMonthStart(now);
@@ -642,7 +706,31 @@ export async function readResearchStatus(env: PlannerEnv, userId: string, now = 
   const nextRunDate = nextResearchDate(now, state.settings.firstCycleDate, settings, rounds.some((item) => item.dueSlot === 'research:' + slot) ? slot : null);
   const scheduled = await readSchedulerHeartbeat(env.DB);
   const runInProgress = rounds.some((round) => round.status === 'running' && now.getTime() - Date.parse(round.updatedAt) < (round.settings.maxSeconds + 120) * 1000);
-  return { settings, rounds: rounds.slice(0, 16), nextRunDate, runInProgress, monthlyCostMicrousd, reservedCostMicrousd: Math.max(0, reservations - monthlyCostMicrousd), openAIConfigured: Boolean(env.OPENAI_API_KEY), scheduler: { mode: 'worker_cron' as const, verified: Boolean(scheduled && now.getTime() - Date.parse(scheduled) < 48 * 3600000), lastScheduledAt: scheduled ?? undefined } };
+  const date = amsterdamDate(now);
+  if (data) await importExistingCulinaryRecipes(env.DB, userId, data, now.toISOString());
+  const [recipePage, products] = await Promise.all([
+    getCulinaryRecipePage(env.DB, userId, data, state),
+    getCulinaryProductSummary(env.DB, userId),
+  ]);
+  const current = state.cycles.find((cycle) => cycle.startDate <= date && cycle.endDate >= date);
+  const activeMenu = data?.mealPlans.find((plan) => plan.id === current?.mealPlanId);
+  const featured = current?.culinaryDiscovery;
+  const featuredActive = Boolean(featured && activeMenu?.meals.some((meal) => meal.recipeId === featured.recipeId && meal.status !== 'replaced' && meal.status !== 'skipped'));
+  const premium = rounds.find((round) => round.id === current?.researchId)?.culinaryPremium;
+  const culinary: CulinaryStatus = {
+    recipeCount: recipePage.total, recipes: recipePage.recipes, recipeNextOffset: recipePage.nextOffset, ...products,
+    repertoire: analyzeRepertoire30Days(state.history, new Map(data ? allRecipes(data).map((recipe) => [recipe.id, recipe]) : []), date, getIngredient),
+    currentDiscovery: featuredActive ? featured ?? null : null,
+    premium: featuredActive && premium && activeMenu && shoppingCulinaryPremium(premium, current!.id, activeMenu, state.settings.foodBudgetCents) ? premium : null,
+  };
+  return { settings, rounds: rounds.slice(0, 16), nextRunDate, runInProgress, culinary, monthlyCostMicrousd, reservedCostMicrousd: Math.max(0, reservations - monthlyCostMicrousd), openAIConfigured: Boolean(env.OPENAI_API_KEY), scheduler: { mode: 'worker_cron' as const, verified: Boolean(scheduled && now.getTime() - Date.parse(scheduled) < 48 * 3600000), lastScheduledAt: scheduled ?? undefined } };
+}
+
+export async function readCulinaryRecipes(env: PlannerEnv, userId: string, offset: number) {
+  if (!env.DB) throw new Error('Opslag niet beschikbaar.');
+  const data = plannerData((await readUserData(env.DB, userId)).data);
+  if (data) await importExistingCulinaryRecipes(env.DB, userId, data, new Date().toISOString());
+  return getCulinaryRecipePage(env.DB, userId, data, normalizeFoodPlanner(data?.foodPlanner), offset);
 }
 
 export async function savePlannerResearchSettings(env: PlannerEnv, userId: string, settings: ResearchRoundSummary['settings']): Promise<RunResult> {
@@ -677,7 +765,9 @@ export async function updateCycleCart(env: PlannerEnv, deps: Project73Deps, user
   const previous = cycle.shoppingPlanId ? await store.getShoppingPlan(db, userId, cycle.shoppingPlanId) : null;
   const { requirements } = cycleRequirements(data, state, plan, cycle, today);
   try {
-    const step = await buildAndSyncCart({ env, userId, data, cycle, requirements, resolved, previous, sameCycle: true, autoCart: true, now: isoNow, nutritionPassed: canShopForPlan(data, plan) });
+    const round = cycle.researchId ? await store.readResearchRound(db, userId, cycle.researchId) : null;
+    const culinaryPremium = shoppingCulinaryPremium(round?.selectedMealPlanId === plan.id ? round.culinaryPremium : undefined, cycle.id, plan, state.settings.foodBudgetCents);
+    const step = await buildAndSyncCart({ env, userId, data, cycle, requirements, resolved, previous, sameCycle: true, autoCart: true, now: isoNow, nutritionPassed: canShopForPlan(data, plan), culinaryPremium });
     let nextState = withSignals(state, step.signals, isoNow, data);
     nextState = updateCycle(nextState, cycleId, (item) => ({ ...item, status: step.status, shoppingPlanId: step.shopping?.id ?? item.shoppingPlanId, budget: step.budget, cartSyncedAt: step.cartSyncedAt ?? item.cartSyncedAt, cartNote: step.cartNote, updatedAt: isoNow }));
     const saved = await commitData(db, userId, snapshot, withPlanner(data, nextState), `cart_${cycleId}_${isoNow}`);

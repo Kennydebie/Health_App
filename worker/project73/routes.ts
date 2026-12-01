@@ -11,6 +11,8 @@ import { PicnicIntegrationError, type PicnicAdapter, type PicnicAuthenticator } 
 import { createLiveAdapter, createLiveAuthenticator } from './picnicLive';
 import { createMockAdapter, resetMockState } from './picnicMock';
 import * as store from './store';
+import { deleteCulinaryProductData, recordProductDetails, recordProductSearch, verifyFreshCartProducts } from './culinaryProducts';
+import { deleteCulinaryRecipeData } from './culinaryRecipes';
 
 export interface Project73Env {
   DB?: D1Database;
@@ -198,22 +200,24 @@ async function checkoutSettings(request: Request, env: Project73Env, userId: str
 const SEARCH_TTL_MS = 6 * 3_600_000;
 const DETAILS_TTL_MS = 24 * 3_600_000;
 
-async function cachedSearch(env: Project73Env, userId: string, adapter: PicnicAdapter, query: string, maxAgeMs = SEARCH_TTL_MS) {
+async function cachedSearch(env: Project73Env, userId: string, adapter: PicnicAdapter, query: string, maxAgeMs = SEARCH_TTL_MS, ingredientId?: string) {
   if (!env.DB || adapter.source === 'demo') return adapter.search(query);
   const key = `u:${await sha256Hex(userId)}:search:${query.toLowerCase()}`;
   const cached = await store.readCache<ProductCandidate[]>(env.DB, key, maxAgeMs);
   if (cached) return cached.value;
   const results = await adapter.search(query);
+  await recordProductSearch(env.DB, userId, query, results, { ingredientId, origin: 'ingredient_match' });
   await store.writeCache(env.DB, key, results);
   return results;
 }
 
-async function cachedDetails(env: Project73Env, userId: string, adapter: PicnicAdapter, productId: string) {
+async function cachedDetails(env: Project73Env, userId: string, adapter: PicnicAdapter, productId: string, ingredientId?: string) {
   if (!env.DB || adapter.source === 'demo') return adapter.productDetails(productId);
   const key = `u:${await sha256Hex(userId)}:product:${productId}`;
   const cached = await store.readCache<ProductDetails | null>(env.DB, key, DETAILS_TTL_MS);
   if (cached) return cached.value;
   const details = await adapter.productDetails(productId);
+  if (details) await recordProductDetails(env.DB, userId, details, { ingredientId, origin: 'ingredient_match' });
   await store.writeCache(env.DB, key, details);
   return details;
 }
@@ -228,7 +232,7 @@ export async function itemForRequirement(env: Project73Env, userId: string, adap
   let item: ShoppingItem | null = null;
   try {
     for (const term of ingredient.searchTerms.slice(0, 2)) {
-      const results = await cachedSearch(env, userId, adapter, term, options.searchMaxAgeMs);
+      const results = await cachedSearch(env, userId, adapter, term, options.searchMaxAgeMs, requirement.ingredientId);
       const known = new Set(candidates.map((candidate) => candidate.productId));
       candidates = [...candidates, ...results.filter((result) => !known.has(result.productId))];
       item = buildShoppingItem({ ...base, candidates });
@@ -243,7 +247,7 @@ export async function itemForRequirement(env: Project73Env, userId: string, adap
   const rejected = new Set<string>();
   for (let attempt = 0; attempt < 3 && item.status === 'matched'; attempt += 1) {
     const productId = item.lines[0].product.productId;
-    const details: ProductDetails | null = await cachedDetails(env, userId, adapter, productId).catch(() => null);
+    const details: ProductDetails | null = await cachedDetails(env, userId, adapter, productId, requirement.ingredientId).catch(() => null);
     const conflicts = conflictingAllergens(details && { allergensContains: [...details.allergensContains, ...details.allergensMayContain] }, options.allergens);
     if (!conflicts.length && (details || !options.allergens.length)) {
       const verified = details?.source === 'picnic' ? details.nutritionPer100 : null;
@@ -402,6 +406,12 @@ export async function applyCartPlan(db: D1Database, userId: string, plan: Shoppi
   }
   const applied: CartApplyResult['applied'] = [];
   try {
+    const quote = await verifyFreshCartProducts(db, userId, plan, adapter);
+    if (quote.blocked) {
+      if (quote.changed) await store.saveShoppingPlan(db, userId, quote.plan);
+      throw new PicnicIntegrationError('checkout_issue', quote.reasons.join(' '), { resolveKey: 'culinary_fresh_quote_blocked', blocking: true });
+    }
+    plan = quote.plan;
     // Always recompute from a fresh cart read: target-based, so a repeat never doubles quantities.
     const cart = await adapter.getCart();
     const snapshot = countCartLines(cart);
@@ -626,6 +636,8 @@ export async function deleteProject73Data(request: Request, env: Project73Env, d
   if (!env.DB) return json({ code: 'persistence_unavailable' }, 503);
   await disconnect(env, deps, userId);
   await store.deleteProject73UserData(env.DB, userId, `u:${await sha256Hex(userId)}:`);
+  await deleteCulinaryProductData(env.DB, userId);
+  await deleteCulinaryRecipeData(env.DB, userId);
   resetMockState(userId);
   return null;
 }

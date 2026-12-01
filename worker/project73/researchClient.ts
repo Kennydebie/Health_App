@@ -1,4 +1,5 @@
 import type { ResearchApiCall, ResearchRoundSummary } from '../../src/types/research';
+import type { CulinarySourceAccess } from '../../src/types/culinary';
 
 type Obj = Record<string, unknown>;
 const obj = (value: unknown): Obj => value && typeof value === 'object' && !Array.isArray(value) ? value as Obj : {};
@@ -20,15 +21,43 @@ export function responseText(payload: Obj) {
   return output.flatMap((item) => Array.isArray(obj(item).content) ? obj(item).content as unknown[] : []).filter((part) => obj(part).type === 'output_text').map((part) => String(obj(part).text ?? '')).join('\n');
 }
 export function responseSources(payload: Obj) {
-  const sources = new Map<string, { url: string; title: string }>();
+  const sources = new Map<string, { url: string; title: string; access: CulinarySourceAccess }>();
+  const opened = new Set<string>();
+  const sourceUrl = (value: unknown) => {
+    try {
+      if (typeof value !== 'string' || value.length > 500) return null;
+      const url = new URL(value);
+      if (url.protocol !== 'https:' || url.username || url.password) return null;
+      url.hash = '';
+      return url;
+    } catch { return null; }
+  };
   for (const raw of Array.isArray(payload.output) ? payload.output : []) {
     const item = obj(raw);
-    const found = item.type === 'web_search_call' ? obj(item.action).sources : [];
+    const action = obj(item.action);
+    const found = item.type === 'web_search_call' ? action.sources : [];
+    if (item.type === 'web_search_call' && item.status === 'completed' && action.type === 'open_page') {
+      const target = sourceUrl(action.url);
+      if (target) {
+        opened.add(target.href);
+        if (!sources.has(target.href)) sources.set(target.href, { url: target.href, title: target.hostname, access: 'search_result' });
+      }
+    }
     const annotations = (Array.isArray(item.content) ? item.content : []).flatMap((content) => Array.isArray(obj(content).annotations) ? obj(content).annotations as unknown[] : []).filter((annotation) => obj(annotation).type === 'url_citation');
     for (const source of [...(Array.isArray(found) ? found : []), ...annotations]) {
       const link = obj(source);
-      try { const url = new URL(String(link.url)); if (url.protocol === 'https:') sources.set(url.href, { url: url.href, title: typeof link.title === 'string' ? link.title.slice(0, 180) : url.hostname }); } catch { /* Invalid links are not sources. */ }
+      const url = sourceUrl(link.url);
+      if (!url) continue;
+      const title = typeof link.title === 'string' && link.title.trim() ? link.title.slice(0, 180) : sources.get(url.href)?.title ?? url.hostname;
+      sources.set(url.href, { url: url.href, title, access: 'search_result' });
     }
+  }
+  for (const source of sources.values()) {
+    if (!opened.has(source.url)) continue;
+    const url = new URL(source.url);
+    const video = /(^|\.)youtube\.com$|^youtu\.be$/.test(url.hostname);
+    const explicitTranscript = /(?:transcript|captions?|timedtext)/i.test(url.pathname) && /transcript|captions?|ondertiteling/i.test(source.title);
+    source.access = explicitTranscript ? 'video_transcript' : video ? 'video_metadata' : 'web_page';
   }
   return [...sources.values()];
 }

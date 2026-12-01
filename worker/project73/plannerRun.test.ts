@@ -82,6 +82,8 @@ describe('planning run (server pipeline)', () => {
     expect(fetcher).toHaveBeenCalledTimes(3);
     expect(round.sources.map((item) => item.url)).toEqual([source]);
     expect(round.recipesAccepted).toBe(1);
+    expect(round.archivedRecipes).toBe(1);
+    expect(status.culinary.recipes).toEqual([expect.objectContaining({ name: 'Gebakken bananenpap', sourceAccess: 'search_result' })]);
     expect(round.calls.reduce((sum, call) => sum + call.webSearchCalls, 0)).toBe(2);
     expect(round.actualCostMicrousd).toBeGreaterThan(0);
     expect(round.candidates.filter((candidate) => candidate.priceSource === 'demo').length).toBeGreaterThanOrEqual(2);

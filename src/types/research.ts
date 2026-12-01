@@ -1,3 +1,5 @@
+import type { CulinaryDiscovery, CulinaryPremium, CulinarySourceAccess } from './culinary';
+
 export interface ResearchSettings {
   enabled: boolean;
   intervalDays: 2 | 3;
@@ -19,7 +21,7 @@ export interface ResearchSettings {
 }
 export type ResearchPhase = 'claimed' | 'researching' | 'synthesizing' | 'comparing' | 'pricing' | 'winner_committed' | 'cart_sync' | 'completed' | 'blocked' | 'failed';
 export type ResearchStatus = 'running' | 'completed' | 'blocked' | 'failed';
-export interface ResearchSource { url: string; title: string; retrievedAt: string; searchCallId: string }
+export interface ResearchSource { url: string; title: string; retrievedAt: string; searchCallId: string; access?: CulinarySourceAccess }
 export interface ResearchApiCall {
   id: string; stage: string; model: string; startedAt: string; durationMs: number;
   status: 'completed' | 'failed' | 'incomplete' | 'refused'; responseId: string | null;
@@ -34,6 +36,7 @@ export interface ResearchCandidateScore {
   unavailableCount: number; pricedAt: string | null;
   priceSource?: 'picnic' | 'demo';
   recipeIds: string[]; mealNames: string[]; warnings: string[];
+  discovery?: CulinaryDiscovery;
 }
 export interface ResearchRoundSummary {
   id: string; cycleStart: string; dueSlot: string;
@@ -51,4 +54,6 @@ export interface ResearchRoundSummary {
   /** Durable winner is saved before cart changes; retries resume the same plan. */
   shoppingPlanId?: string;
   cartAttempts?: number;
+  archivedRecipes?: number;
+  culinaryPremium?: CulinaryPremium;
 }

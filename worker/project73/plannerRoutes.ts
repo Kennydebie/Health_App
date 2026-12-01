@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { isSameSite, json, rateLimited, readBody } from './http';
-import { approveDelivery, readResearchStatus, runPlanner, savePlannerResearchSettings, updateCycleCart, type PlannerEnv, type RunResult } from './plannerRun';
+import { approveDelivery, readCulinaryRecipes, readResearchStatus, runPlanner, savePlannerResearchSettings, updateCycleCart, type PlannerEnv, type RunResult } from './plannerRun';
 import { researchSettingsSchema } from '../../src/lib/foodPlanner/researchSettings';
 import type { Project73Deps } from './routes';
 
@@ -27,6 +27,12 @@ export async function handlePlanner(request: Request, env: PlannerEnv, userId: s
   if (path === '/api/planner/research/status' && request.method === 'GET') {
     try { return json(await readResearchStatus(env, userId)); }
     catch { return json({ code: 'persistence_unavailable', message: 'Onderzoeksstatus is niet beschikbaar.' }, 503); }
+  }
+  if (path === '/api/planner/culinary/recipes' && request.method === 'GET') {
+    const offset = Number(new URL(request.url).searchParams.get('offset') ?? 0);
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) return json({ code: 'invalid_offset' }, 400);
+    try { return json(await readCulinaryRecipes(env, userId, offset)); }
+    catch { return json({ code: 'persistence_unavailable', message: 'De culinaire kennisbank is niet beschikbaar.' }, 503); }
   }
   if (request.method !== 'POST') return json({ code: 'not_found' }, 404);
   if (!isSameSite(request)) return json({ code: 'forbidden' }, 403);

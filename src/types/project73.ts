@@ -8,7 +8,7 @@ import type { FoodPlannerState } from './foodPlanner';
 export type MealSlot = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 export type IngredientUnit = 'g' | 'ml' | 'piece';
 export type CookingMethod = 'no_cook' | 'oven' | 'airfryer' | 'pan' | 'microwave' | 'stovetop' | 'grill' | 'one_pan' | 'slow';
-export type Cuisine = 'nederlands' | 'italiaans' | 'mediterraan' | 'grieks' | 'mexicaans' | 'midden_oosters' | 'spaans' | 'frans' | 'noord_afrikaans' | 'indiaas' | 'koreaans' | 'japans' | 'thais' | 'vietnamees' | 'amerikaans' | 'scandinavisch' | 'georgisch' | 'peruaans' | 'internationaal';
+export type Cuisine = 'nederlands' | 'italiaans' | 'mediterraan' | 'grieks' | 'mexicaans' | 'turks' | 'midden_oosters' | 'spaans' | 'frans' | 'noord_afrikaans' | 'indiaas' | 'koreaans' | 'japans' | 'thais' | 'vietnamees' | 'amerikaans' | 'scandinavisch' | 'georgisch' | 'peruaans' | 'internationaal';
 export type FlavorProfile = 'fris' | 'romig' | 'pittig' | 'kruidig' | 'rokerig' | 'zoetzuur' | 'umami' | 'citrus' | 'kruiden' | 'mild' | 'hartig' | 'aards';
 /** quick ≈ ≤30 min total, adventurous = more work or unusual technique/flavours. */
 export type RecipeComplexity = 'quick' | 'normal' | 'adventurous';

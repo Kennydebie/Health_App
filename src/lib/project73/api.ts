@@ -3,6 +3,7 @@ import type { Allergen } from '../../types/project73';
 import type { AssistantReply } from './assistantIntents';
 import type { AppData } from '../../types/models';
 import type { ResearchRoundSummary, ResearchSettings } from '../../types/research';
+import type { CulinaryRecipePage, CulinaryStatus } from '../../types/culinary';
 
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status: number, public payload: Record<string, unknown> = {}) {
@@ -98,6 +99,7 @@ export interface PlannerResult {
 }
 
 export interface ResearchStatus {
+  culinary?: CulinaryStatus;
   rounds: ResearchRoundSummary[];
   settings: ResearchSettings;
   nextRunDate: string | null;
@@ -110,6 +112,7 @@ export interface ResearchStatus {
 
 export const api = {
   researchStatus: () => request<ResearchStatus>('GET', '/api/planner/research/status'),
+  culinaryRecipes: (offset: number) => request<CulinaryRecipePage>('GET', '/api/planner/culinary/recipes?offset=' + encodeURIComponent(offset)),
   researchRun: (force = false) => request<PlannerResult>('POST', '/api/planner/research/run', force ? { force: true } : {}),
   researchSettings: (settings: ResearchSettings) => request<PlannerResult>('POST', '/api/planner/research/settings', { settings }),
   plannerRun: (trigger: 'manual' | 'app_open') => request<PlannerResult>('POST', '/api/planner/run', { trigger }),

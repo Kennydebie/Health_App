@@ -60,6 +60,7 @@ approval flow in *Boodschappen*).
 | `POST /api/planner/cart` | `{ cycleId }` | Re-syncs the cart after menu changes or answers. |
 | `POST /api/planner/delivery` | `{ cycleId, slotId }` | Selects the approved slot at Picnic. |
 | `GET /api/planner/research/status` | | Shows the configured limits, next run, actual research events and observed scheduler status. |
+| `GET /api/planner/culinary/recipes?offset=0` | | Reads a page of the signed-in account's permanent recipe library. |
 | `POST /api/planner/research/run` | `{ force }` | Runs due research or starts a manual round. |
 | `POST /api/planner/research/settings` | Research settings | Saves the account's models, cadence and limits. |
 
@@ -87,10 +88,32 @@ Validation
 
 Everything else is dropped and logged on the cycle. Without a key, the curated recipe set is used.
 
+## Culinary memory
+
+Food Planner → Ontdekkingen shows the permanent, per-account recipe library, observed Picnic
+products and variety over 30 days. Reviewed recipes enter the archive when found, including
+recipes that lose the menu comparison. Renamed or resized versions link new evidence to the
+same culinary identity. Recipe history and explicit feedback are used when choosing future menus.
+
+Research rotates across chefs, restaurants, regional writers, blogs, communities and video
+sources. The app records whether search found a link or the provider opened a web, video or
+transcript page as text. Video playback is outside this search workflow.
+[OpenAI web search](https://developers.openai.com/api/docs/guides/tools-web-search)
+[YouTube transcript availability](https://support.google.com/youtube/answer/15930243)
+
+The planner looks for one standout dish that fits the account's dietary and nutrition criteria.
+It prefers a complete, available menu with a standout dish within the standard budget. After
+comparing menus and cheaper packages, it can record one discovery-related exception in 14 days,
+capped at €5 and 10% of the usual food and drink budget. The cart always gets a fresh live check.
+If prices exceed the recorded ceiling or a product no longer matches, the app reports the
+block and preserves the cart.
+
 ## Database
 
 `drizzle/0004_research_agent.sql` adds research rounds, account leases, cart ownership
 and scheduler evidence. The existing user data and Picnic connection are retained.
+`drizzle/0005_culinary_recipes.sql` and `drizzle/0006_culinary_products.sql` store the
+culinary knowledge, source links, recipe aliases and Picnic observations per account.
 All other planner state (cycles, inventory, questions, freezer, history, taste, signals,
 imported order ids) lives in the existing user-data payload (schema v15) and merges with the
 existing conflict handling. Data saved by the earlier, parallel Codex planner under the same

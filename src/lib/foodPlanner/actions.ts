@@ -158,5 +158,5 @@ export function toggleInList<T>(list: T[], value: T) {
 }
 
 export const CUISINE_LABELS: Record<Cuisine, string> = {
-  nederlands: 'Nederlands', italiaans: 'Italiaans', mediterraan: 'Mediterraan', grieks: 'Grieks', mexicaans: 'Mexicaans', midden_oosters: 'Midden-Oosters', spaans: 'Spaans', frans: 'Frans', noord_afrikaans: 'Noord-Afrikaans', indiaas: 'Indiaas', koreaans: 'Koreaans', japans: 'Japans', thais: 'Thais', vietnamees: 'Vietnamees', amerikaans: 'Amerikaans', scandinavisch: 'Scandinavisch', georgisch: 'Georgisch', peruaans: 'Peruaans', internationaal: 'Internationaal',
+  nederlands: 'Nederlands', italiaans: 'Italiaans', mediterraan: 'Mediterraan', grieks: 'Grieks', mexicaans: 'Mexicaans', turks: 'Turks', midden_oosters: 'Midden-Oosters', spaans: 'Spaans', frans: 'Frans', noord_afrikaans: 'Noord-Afrikaans', indiaas: 'Indiaas', koreaans: 'Koreaans', japans: 'Japans', thais: 'Thais', vietnamees: 'Vietnamees', amerikaans: 'Amerikaans', scandinavisch: 'Scandinavisch', georgisch: 'Georgisch', peruaans: 'Peruaans', internationaal: 'Internationaal',
 };
