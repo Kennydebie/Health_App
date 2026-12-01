@@ -11,6 +11,7 @@ import type { Recipe } from '../../src/types/project73';
 import type { ResearchSource } from '../../src/types/research';
 import type { ShoppingItem } from '../../src/types/shopping';
 import type { D1Database, D1PreparedStatement } from '../dataStore';
+import { deleteCulinaryRecipeImages, discoverCulinaryRecipeImages, readCulinaryRecipeImageMetadata, type RecipeImageOptions } from './recipeImages';
 
 const ready = new WeakSet<D1Database>();
 const schema = schemaSql.split(';').map((statement) => statement.trim()).filter(Boolean);
@@ -32,6 +33,7 @@ export async function ensureCulinaryRecipeSchema(db: D1Database) {
 
 export async function deleteCulinaryRecipeData(db: D1Database, userId: string) {
   await ensureCulinaryRecipeSchema(db);
+  await deleteCulinaryRecipeImages(db, userId);
   await write(db, [
     db.prepare('DELETE FROM project73_culinary_recipe_sources WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM project73_culinary_recipe_aliases WHERE user_id = ?').bind(userId),
@@ -60,7 +62,7 @@ const groupFor = (recipe: Recipe) => [
 ].join('|');
 
 /** Source evidence is linked to the canonical dish even when this run rediscovers it under an alias. */
-export async function rememberCulinaryRecipes(db: D1Database, userId: string, discoveries: Recipe[], sources: ResearchSource[], library: Recipe[], now: string) {
+export async function rememberCulinaryRecipes(db: D1Database, userId: string, discoveries: Recipe[], sources: ResearchSource[], library: Recipe[], now: string, imageOptions?: RecipeImageOptions) {
   if (!discoveries.length) return { inserted: 0, recipes: [] as Recipe[] };
   await ensureCulinaryRecipeSchema(db);
   const keys = [...new Set(discoveries.map(canonicalRecipeKey))];
@@ -77,7 +79,7 @@ export async function rememberCulinaryRecipes(db: D1Database, userId: string, di
   let inserted = 0;
   for (const recipe of discoveries) {
     const same = canonicalDuplicate(recipe, pool);
-    const canonical = same ? { ...same, sourceUrl: same.sourceUrl ?? recipe.sourceUrl, sourceName: same.sourceName ?? recipe.sourceName } : recipe;
+    const canonical = same ? { ...same, sourceUrl: same.sourceUrl ?? recipe.sourceUrl, sourceName: same.sourceName ?? recipe.sourceName, ...(same.image || recipe.image ? { image: same.image ?? recipe.image } : {}), ...(same.imageMetadata || recipe.imageMetadata ? { imageMetadata: same.imageMetadata ?? recipe.imageMetadata } : {}) } : recipe;
     if (!same) pool.push(recipe);
     if (!alreadyArchived.has(canonical.id)) {
       const evidence = canonical.sourceUrl ? sourceByUrl.get(normalizeUrl(canonical.sourceUrl)) : undefined;
@@ -107,7 +109,10 @@ export async function rememberCulinaryRecipes(db: D1Database, userId: string, di
     payloads.set(canonical.id, canonical);
   }
   await write(db, writes);
-  return { inserted, recipes: [...payloads.values()] };
+  const recipes = imageOptions ? await discoverCulinaryRecipeImages(db, userId, [...payloads.values()], imageOptions) : [...payloads.values()];
+  const images = recipes.filter((recipe) => recipe.imageMetadata);
+  if (images.length) await write(db, images.map((recipe) => db.prepare('UPDATE project73_culinary_recipes SET payload = ? WHERE user_id = ? AND id = ?').bind(JSON.stringify(recipe), userId, recipe.id)));
+  return { inserted, recipes };
 }
 
 export async function importExistingCulinaryRecipes(db: D1Database, userId: string, data: AppData, now: string) {
@@ -241,6 +246,8 @@ export async function getCulinaryRecipePage(db: D1Database, userId: string, data
     db.prepare('SELECT * FROM project73_culinary_recipes WHERE user_id = ? ORDER BY first_discovered_at DESC, id LIMIT ? OFFSET ?').bind(userId, PAGE_SIZE, offset).all<ArchiveRow>(),
   ]);
   const observations = data ? new Map(mealObservations(data, state).map((record) => [record.id, record])) : new Map<string, MealObservation>();
+  let images = new Map<string, import('../../src/types/plannerImage').PlannerImageMetadata | null>();
+  try { images = await readCulinaryRecipeImageMetadata(db, userId, latest.results.map((row) => row.id)); } catch { /* Optional image storage must not break the archive. */ }
   const overrides = data ? nutritionOverrides(data) : {};
   const recipes = latest.results.map((row): CulinaryRecipeView => {
     const recipe = JSON.parse(row.payload) as Recipe;
@@ -250,6 +257,10 @@ export async function getCulinaryRecipePage(db: D1Database, userId: string, data
       id: recipe.id, name: recipe.name, cuisine: recipe.cuisine ?? null, method: recipe.method, flavors: recipe.flavors ?? [],
       ingredients: recipe.ingredients.map((item) => ({ name: getIngredient(item.ingredientId)?.name ?? item.ingredientId, amount: item.amount, unit: getIngredient(item.ingredientId)?.unit ?? '' })),
       steps: recipe.steps, sourceUrl: recipe.sourceUrl ?? null, sourceName: row.source_title ?? recipe.sourceName ?? null, sourceAccess: row.source_access ?? 'unknown',
+      image: recipe.image ?? images.get(row.id)?.url ?? null,
+      imageMetadata: images.get(row.id) ?? recipe.imageMetadata ?? null,
+      slots: recipe.slots, mainProtein: recipe.mainProtein ?? null,
+      isFavorite: Boolean(data?.favoriteRecipeIds.includes(recipe.id) || state.taste.recipeScores[recipe.id] >= 0.3),
       lastPlannedAt: [row.last_planned_at, now?.planned].filter(Boolean).sort().at(-1) ?? null,
       lastEatenAt: [row.last_eaten_at, now?.eaten].filter(Boolean).sort().at(-1) ?? null,
       estimatedCostCents: row.estimated_cost_cents, costVerifiedAt: row.cost_verified_at,

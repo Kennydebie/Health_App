@@ -14,7 +14,7 @@ vi.mock('picnic-api', () => {
     static isCheckoutIssueError = () => false;
     static isUnexpectedPageFormatError = () => false;
     static isProductNotFoundError = () => false;
-    catalog = { getSearchResults, getProduct, getImageUrl: (id: string, size: string) => `https://static.example/${id}/${size}.png` };
+    catalog = { getSearchResults, getProduct, getImageUrl: (id: string, size: string) => `https://storefront-prod.nl.picnicinternational.com/static/images/${id}/${size}.png` };
     cart = { getCart };
     checkout = {};
     auth = {};
@@ -34,10 +34,10 @@ describe('live Picnic adapter mapping (picnic-api 5.x shapes)', () => {
         { id: 'Kip', type: 'VISUAL', title: null, products: [tile('s1', 'Kipfilet'), tile('s2', 'Kipfilet', { labels: [{ position: 'topLeft', type: 'PROMO', text: '2e halve prijs' }], isUnavailable: true })] },
       ], visualFilters: [], powerFilters: [], textualFilters: [], productIdsByFacetId: {}, sortingOptions: [], selectedSorting: 'RELEVANCE' },
     });
-    const adapter = createLiveAdapter({ authKey: 'k', deviceId: 'D', countryCode: 'NL' });
+    const adapter = createLiveAdapter({ authKey: 'k', deviceId: 'D', countryCode: 'NL', productImagesAllowed: true });
     const results = await adapter.search('kipfilet');
     expect(results.map((item) => item.productId)).toEqual(['s1', 's2']);
-    expect(results[0]).toMatchObject({ boughtBefore: true, priceCents: 699, source: 'picnic', imageUrl: 'https://static.example/img-s1/small.png' });
+    expect(results[0]).toMatchObject({ boughtBefore: true, priceCents: 699, source: 'picnic', imageUrl: 'https://storefront-prod.nl.picnicinternational.com/static/images/img-s1/small.png', imageMetadata: { source: 'picnic', size: 'small' } });
     expect(results[1]).toMatchObject({ isUnavailable: true, promoLabel: '2e halve prijs' });
   });
 

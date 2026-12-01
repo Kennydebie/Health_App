@@ -4,6 +4,7 @@
  * Picnic credentials, cart operations and order attempts are server-only (see worker/project73).
  */
 import type { FoodPlannerState } from './foodPlanner';
+import type { PlannerImageMetadata } from './plannerImage';
 
 export type MealSlot = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 export type IngredientUnit = 'g' | 'ml' | 'piece';
@@ -94,6 +95,7 @@ export interface Recipe {
   batchFriendly: boolean;
   tags: string[];
   image?: string;
+  imageMetadata?: PlannerImageMetadata | null;
   source: 'builtin' | 'custom' | 'ai' | 'web';
   createdAt?: string;
   // ── Food planner metadata (optional so existing custom recipes stay valid) ──

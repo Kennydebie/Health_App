@@ -58,6 +58,7 @@ export interface PicnicStatus {
   mode: 'live' | 'mock';
   countryCode: string;
   encryptionConfigured: boolean;
+  productImagesAllowed?: boolean;
   connection: { status: 'pending_2fa' | 'connected' | 'expired'; connectedAt: string | null; lastCheckedAt: string | null } | null;
   checkout: { serverEnabled: boolean; userEnabled: boolean; available: boolean };
 }

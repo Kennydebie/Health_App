@@ -1,29 +1,33 @@
 import { useMemo, useState } from 'react';
-import { CalendarClock, Check, ChefHat, ExternalLink, Package, RefreshCw, Shuffle, Snowflake, Sparkles, Truck } from 'lucide-react';
+import { CalendarClock, Check, ChefHat, Clock3, Heart, Package, RefreshCw, Shuffle, Snowflake, Sparkles, Truck, Utensils } from 'lucide-react';
 import type { AppController } from '../../state/useAppData';
 import type { ShoppingController } from '../../state/useShopping';
 import type { FoodPlannerController } from '../../state/useFoodPlanner';
 import { allIngredients, getIngredient } from '../../data/project73/ingredients';
 import { BASIC_PRODUCT_IDS, SPECIAL_SPICE_IDS, STANDARD_SPICE_IDS } from '../../data/foodPlanner/catalog';
-import { answerQuestion, answerQuestions, completeSpiceSetup, CUISINE_LABELS, freezeMealPortions, freezerAction, rateRecipe, replacePlannerMeal, setStock, setStockMany, submitFeedback, toggleInList, updatePlannerSettings, updateTaste } from '../../lib/foodPlanner/actions';
+import { answerQuestion, answerQuestions, completeSpiceSetup, CUISINE_LABELS, freezeMealPortions, freezerAction, replacePlannerMeal, setStock, setStockMany, submitFeedback, toggleInList, updatePlannerSettings, updateTaste } from '../../lib/foodPlanner/actions';
 import { budgetMessage } from '../../lib/foodPlanner/budget';
 import { currentCycle, plannerState } from '../../lib/foodPlanner/cycle';
 import { formatSlot, isEveningSlot } from '../../lib/foodPlanner/delivery';
 import { freezerChecks } from '../../lib/foodPlanner/freezer';
-import { favoriteDishes } from '../../lib/foodPlanner/history';
 import { estimateStatus } from '../../lib/foodPlanner/inventory';
 import { amsterdamDate, decideRun, nextCycleStart } from '../../lib/foodPlanner/schedule';
-import { recentNoveltyShare } from '../../lib/foodPlanner/variety';
 import { api, friendlyError } from '../../lib/project73/api';
 import { dayLabel, euro, nlNumber, shortDate } from '../../lib/project73/format';
 import { SLOT_LABELS } from '../../lib/project73/mealPlanner';
+import { toggleFavoriteRecipe } from '../../lib/project73/actions';
 import { allRecipes, mealDetails } from '../../lib/project73/selectors';
 import { INVENTORY_STATUS_LABELS, type CycleFeedback, type InventoryLocation, type PlanningCycle } from '../../types/foodPlanner';
-import type { Cuisine } from '../../types/project73';
+import type { Cuisine, PlannedMeal, Recipe } from '../../types/project73';
 import type { DeliverySlotView } from '../../types/shopping';
 import { Notice, SignInLink, Spinner, Stat } from './ui';
 import { ResearchPanel } from './ResearchPanel';
 import { CulinaryPanel } from './CulinaryPanel';
+import { EatenControls } from './MealRow';
+import { PlannerImage } from './PlannerImage';
+import { RecipeDetails } from './RecipeDetails';
+import { PlannerFavorites, PlannerHistory } from './PlannerHistory';
+import './foodPlannerVisual.css';
 
 const TABS = [
   { id: 'overview', label: 'Overzicht' },
@@ -48,7 +52,6 @@ const STATUS_LABELS: Record<PlanningCycle['status'], { label: string; tone: 'goo
 const LOCATION_LABELS: Record<InventoryLocation, string> = { koelkast: 'Koelkast', vriezer: 'Vriezer', kast: 'Voorraadkast', kruiden: 'Kruiden en basis', dranken: 'Dranken', huishouden: 'Huishouden' };
 const STYLE_OPTIONS: Array<[string, string]> = [['afhaal_stijl', 'Chinees afhaal'], ['noedels', 'Noedels'], ['veel_rijst', 'Veel rijst'], ['frituur', 'Gefrituurd'], ['zoet_ontbijt', 'Zoet ontbijt']];
 const FAVORITE_OPTIONS = ['kipfilet', 'kippendij', 'zalmfilet', 'biefstuk', 'kabeljauw', 'garnalen', 'eieren', 'broccoli', 'bimi', 'spinazie', 'feta', 'halloumi', 'creme_fraiche_light', 'verse_peterselie', 'verse_koriander', 'verse_dille', 'verse_basilicum'];
-const OUTCOME_LABELS = { planned: 'Gepland', eaten: 'Gegeten', skipped: 'Overgeslagen', replaced: 'Vervangen', frozen: 'Ingevroren', discarded: 'Weggegooid' } as const;
 
 function ingredientName(id: string) {
   return getIngredient(id)?.name ?? id;
@@ -179,55 +182,57 @@ function SpiceSetupCard({ controller }: { controller: AppController }) {
   );
 }
 
+function VisualMealCard({ meal, recipe, controller, onOpen, compact = false }: { meal: PlannedMeal; recipe: Recipe; controller: AppController; onOpen: () => void; compact?: boolean }) {
+  const details = mealDetails(controller.data, meal);
+  const favorite = controller.data.favoriteRecipeIds.includes(recipe.id);
+  const editable = meal.status === 'planned' && !meal.leftoverOfMealId && !meal.fromFreezerId;
+  const today = amsterdamDate();
+  return (
+    <article className={`fp-meal-card fp-meal-card--${meal.slot}${compact ? ' fp-meal-card--compact' : ''}${meal.status === 'eaten' ? ' fp-meal-card--eaten' : ''}`}>
+      <div className="fp-meal-card__visual">
+        <button type="button" className="fp-meal-card__image-button" onClick={onOpen} aria-label={`Bekijk recept: ${recipe.name}`}><PlannerImage recipe={{ ...recipe, slots: [meal.slot] }} className="fp-meal-card__image" label={recipe.name} /></button>
+        <span className="fp-meal-card__slot">{SLOT_LABELS[meal.slot]}</span>
+        <button type="button" className={`fp-favorite-button${favorite ? ' is-favorite' : ''}`} aria-label={favorite ? `Verwijder ${recipe.name} uit favorieten` : `Bewaar ${recipe.name} als favoriet`} aria-pressed={favorite} onClick={() => controller.apply(toggleFavoriteRecipe(recipe.id))}><Heart size={18} fill={favorite ? 'currentColor' : 'none'} /></button>
+      </div>
+      <div className="fp-meal-card__body">
+        <div className="fp-meal-card__labels">{recipe.cuisine ? <span>{CUISINE_LABELS[recipe.cuisine]}</span> : null}<span><Clock3 size={13} aria-hidden="true" />{meal.fromFreezerId ? 'Doorwarmen' : `${recipe.totalMinutes} min`}</span></div>
+        <button type="button" className="fp-recipe-title-button" onClick={onOpen}><h3>{recipe.name}</h3></button>
+        <div className="fp-meal-card__macros">{details ? <><span><strong>{nlNumber(details.nutrition.totals.kcal)}</strong> kcal</span><span><strong>{nlNumber(details.nutrition.totals.protein)} g</strong> eiwit</span></> : null}</div>
+        {meal.leftoverOfMealId || meal.fromFreezerId || recipe.treat || meal.extraUse === 'freeze' ? <div className="fp-meal-card__notes">{meal.leftoverOfMealId ? <span>Restje van eerder</span> : null}{meal.fromFreezerId ? <span><Snowflake size={12} />Uit de vriezer</span> : null}{recipe.treat ? <span>Vrije maaltijd</span> : null}{meal.extraUse === 'freeze' ? <span>+{meal.extraServings} portie invriezen</span> : null}</div> : null}
+        <div className="fp-meal-card__actions"><button type="button" className="fp-view-recipe" onClick={onOpen}><Utensils size={15} aria-hidden="true" />Bekijk recept</button>{editable ? <button type="button" className="fp-swap-recipe" onClick={() => controller.apply(replacePlannerMeal(meal.id))} aria-label={`Vervang gerecht: ${recipe.name}`}><Shuffle size={14} aria-hidden="true" />Vervang</button> : null}</div>
+        <div className="fp-meal-card__eaten"><EatenControls meal={meal} controller={controller} compact />{meal.extraUse === 'freeze' && meal.date <= today ? <button type="button" className="p73-btn ghost small" onClick={() => controller.apply(freezeMealPortions(meal.id, meal.extraServings ?? 1))}><Snowflake size={14} />Ingevroren</button> : null}</div>
+      </div>
+    </article>
+  );
+}
+
 function MenuCard({ cycle, controller, planner }: { cycle: PlanningCycle; controller: AppController; planner: FoodPlannerController }) {
   const { data } = controller;
   const plan = data.mealPlans.find((item) => item.id === cycle.mealPlanId);
   const recipes = useMemo(() => new Map(allRecipes(data).map((recipe) => [recipe.id, recipe])), [data]);
   const today = amsterdamDate();
+  const [chosenDate, setChosenDate] = useState<string>('');
+  const [openMealId, setOpenMealId] = useState<string | null>(null);
   if (!plan) return null;
   const dates = [...new Set(plan.meals.map((meal) => meal.date))].sort();
+  const activeDate = dates.includes(chosenDate) ? chosenDate : dates.find((date) => date >= today) ?? dates[0];
+  const meals = plan.meals.filter((meal) => meal.date === activeDate).sort((a, b) => a.order - b.order);
+  const openMeal = plan.meals.find((meal) => meal.id === openMealId);
+  const openRecipe = openMeal ? recipes.get(openMeal.recipeId) : null;
   const replaced = Boolean(cycle.cartStaleAt && cycle.cartStaleAt > (cycle.cartSyncedAt ?? ''));
   return (
-    <article className="p73-card">
-      <div className="p73-card-head">
-        <div><p className="p73-kicker">Menu</p><h2>{shortDate(plan.startDate)} t/m {shortDate(dates.at(-1) ?? plan.startDate)}</h2><p>{nlNumber(plan.targets.kcal)} kcal en {plan.targets.protein} g eiwit per dag. {new Set(plan.meals.map((meal) => meal.recipeId)).size} verschillende gerechten, waarvan {new Set(plan.meals.filter((meal) => meal.slot === 'breakfast').map((meal) => meal.recipeId)).size} ontbijtgerechten.</p></div>
-        <ChefHat size={20} color="var(--muted)" />
+    <section className="fp-menu-section" id="fp-menu" aria-labelledby="fp-menu-heading">
+      <div className="fp-section-head">
+        <div><p className="fp-eyebrow">Jouw komende dagen</p><h2 id="fp-menu-heading">Lekker voor je uitgedacht.</h2><p className="fp-section-intro">{shortDate(plan.startDate)} t/m {shortDate(dates.at(-1) ?? plan.startDate)} · rond {nlNumber(plan.targets.kcal)} kcal en {plan.targets.protein} g eiwit per dag.</p></div>
+        <span className="fp-menu-count"><ChefHat size={16} aria-hidden="true" />{new Set(plan.meals.map((meal) => meal.recipeId)).size} gerechten</span>
       </div>
       {replaced ? <div style={{ marginBottom: 12 }}><Notice tone="info" title="Menu gewijzigd">Werk het mandje bij zodat de boodschappen kloppen. <button type="button" className="p73-btn ghost small" disabled={planner.busy != null} onClick={() => void planner.updateCart(cycle.id)}>{planner.busy === 'cart' ? <Spinner /> : <RefreshCw size={14} />}Werk mandje bij</button></Notice></div> : null}
-      {dates.map((date) => <div key={date} style={{ marginBottom: 14 }}>
-        <h3 style={{ margin: '0 0 6px', fontSize: 15 }}>{dayLabel(date, today)} {shortDate(date)}</h3>
-        <div className="p73-stack" style={{ gap: 6 }}>
-          {plan.meals.filter((meal) => meal.date === date).map((meal) => {
-            const recipe = recipes.get(meal.recipeId);
-            const details = mealDetails(data, meal);
-            if (!recipe) return null;
-            const editable = meal.status === 'planned' && !meal.leftoverOfMealId && !meal.fromFreezerId;
-            return <div key={meal.id} className="p73-row between" style={{ borderBottom: '1px solid var(--line-soft)', paddingBottom: 6, alignItems: 'flex-start' }}>
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <small className="muted">{SLOT_LABELS[meal.slot]}{meal.leftoverOfMealId ? ' · restje' : ''}{meal.fromFreezerId ? ' · uit de vriezer' : ''}</small>
-                <div><strong>{recipe.name}</strong></div>
-                <div className="macro-line">
-                  {details ? <span><b>{nlNumber(details.nutrition.totals.kcal)}</b> kcal · <b>{nlNumber(details.nutrition.totals.protein)}</b> g eiwit</span> : null}
-                  {meal.slot === 'dinner' ? <span>{recipe.totalMinutes} min</span> : null}
-                  {recipe.complexity === 'adventurous' && meal.slot === 'dinner' ? <span className="pill info">Uitdagend</span> : null}
-                  {recipe.treat ? <span className="pill warn">Vrije maaltijd</span> : null}
-                  {meal.extraUse === 'freeze' ? <span className="pill info">+{meal.extraServings} portie voor de vriezer</span> : null}
-                  {recipe.sourceUrl ? <a href={recipe.sourceUrl} target="_blank" rel="noreferrer noopener" className="pill">{recipe.sourceName ?? 'Bron'} <ExternalLink size={11} /></a> : null}
-                </div>
-              </div>
-              <div className="p73-row" style={{ gap: 4 }}>
-                {meal.extraUse === 'freeze' && meal.date <= today ? <button type="button" className="p73-btn ghost small" onClick={() => controller.apply(freezeMealPortions(meal.id, meal.extraServings ?? 1))}><Snowflake size={14} />Ingevroren</button> : null}
-                {editable ? <button type="button" className="p73-btn ghost small" onClick={() => controller.apply(replacePlannerMeal(meal.id))}><Shuffle size={14} />Vervang gerecht</button> : null}
-              </div>
-            </div>;
-          })}
-        </div>
-      </div>)}
-      {cycle.drinks.length || cycle.household.length ? <p className="muted small" style={{ margin: 0 }}>
-        {cycle.drinks.length ? <>Dranken: {cycle.drinks.map(ingredientName).join(', ')}. </> : null}
-        {cycle.household.length ? <>Huishouden: {cycle.household.map(ingredientName).join(', ')}.</> : null}
-      </p> : null}
-    </article>
+      <div className="fp-day-picker" role="group" aria-label="Kies je menudag">{dates.map((date) => <button key={date} type="button" aria-pressed={activeDate === date} className={activeDate === date ? 'is-selected' : ''} onClick={() => setChosenDate(date)}><strong>{dayLabel(date, today)}</strong><span>{shortDate(date)}</span>{activeDate === date ? <i aria-hidden="true" /> : null}</button>)}</div>
+      <div className="fp-main-meal-grid">{meals.filter((meal) => meal.slot !== 'snack').map((meal) => { const recipe = recipes.get(meal.recipeId); return recipe ? <VisualMealCard key={meal.id} meal={meal} recipe={recipe} controller={controller} onOpen={() => setOpenMealId(meal.id)} /> : null; })}</div>
+      {meals.some((meal) => meal.slot === 'snack') ? <div className="fp-snack-section"><p className="fp-eyebrow">Iets lekkers tussendoor</p><div className="fp-snack-meal-grid">{meals.filter((meal) => meal.slot === 'snack').map((meal) => { const recipe = recipes.get(meal.recipeId); return recipe ? <VisualMealCard key={meal.id} meal={meal} recipe={recipe} controller={controller} compact onOpen={() => setOpenMealId(meal.id)} /> : null; })}</div></div> : null}
+      {cycle.drinks.length || cycle.household.length ? <div className="fp-menu-extras"><Package size={18} aria-hidden="true" /><div>{cycle.drinks.length ? <p><strong>Ook meegenomen</strong> {cycle.drinks.map(ingredientName).join(' · ')}</p> : null}{cycle.household.length ? <p><strong>Voor thuis</strong> {cycle.household.map(ingredientName).join(' · ')}</p> : null}</div></div> : null}
+      {openRecipe && openMeal ? <RecipeDetails key={`${openMeal.id}_${openRecipe.id}`} recipe={openRecipe} meal={openMeal} controller={controller} onClose={() => setOpenMealId(null)} /> : null}
+    </section>
   );
 }
 
@@ -267,6 +272,24 @@ function FeedbackCard({ cycle, controller }: { cycle: PlanningCycle; controller:
   );
 }
 
+function PlannerHero({ controller, cycle, planner }: { controller: AppController; cycle: PlanningCycle | null; planner: FoodPlannerController }) {
+  const state = plannerState(controller.data);
+  const today = amsterdamDate();
+  const decision = decideRun(new Date(), state.settings, state.cycles, 'manual');
+  const running = planner.busy === 'research' || planner.researchStatus?.runInProgress;
+  return (
+    <header className="fp-chef-hero">
+      <div className="fp-chef-hero__copy">
+        <p className="fp-eyebrow"><span className="fp-chef-mark"><ChefHat size={17} aria-hidden="true" /></span>{cycle ? `Cyclus ${shortDate(cycle.startDate)} – ${shortDate(cycle.endDate)}` : 'Volgende cyclus'}</p>
+        <h2>{cycle ? 'Jouw menu voor de komende dagen' : 'Plan je volgende maaltijden'}</h2>
+        <div className="fp-chef-hero__actions">{cycle ? <a href="#fp-menu" className="p73-btn primary"><Utensils size={17} aria-hidden="true" />Bekijk jouw menu</a> : <button type="button" className="p73-btn primary" disabled={planner.busy != null || !decision.run} onClick={() => void planner.runNow()}>{planner.busy === 'run' ? <Spinner /> : <ChefHat size={17} aria-hidden="true" />}Maak mijn menu</button>}<span className="fp-hero-budget">{euro(state.settings.foodBudgetCents)}<small>eten & drinken / {state.settings.cycleLengthDays} dagen</small></span></div>
+        <p className="fp-hero-footnote">{running ? <><Spinner size={14} />Je chef zoekt nieuwe inspiratie…</> : <><CalendarClock size={15} aria-hidden="true" />{cycle ? `Menu vanaf ${shortDate(cycle.mealWindowStart)}` : `Volgende cyclus: ${shortDate(state.settings.firstCycleDate > today ? state.settings.firstCycleDate : nextCycleStart(today, state.settings))}`}</>}</p>
+      </div>
+      <div className="fp-chef-hero__visual"><PlannerImage kind="hero" className="fp-chef-hero__image" priority /></div>
+    </header>
+  );
+}
+
 function Overview({ controller, planner, shopping }: { controller: AppController; planner: FoodPlannerController; shopping: ShoppingController }) {
   const state = plannerState(controller.data);
   const today = amsterdamDate();
@@ -275,10 +298,10 @@ function Overview({ controller, planner, shopping }: { controller: AppController
   const previous = [...state.cycles].filter((item) => item.endDate < today && !item.feedbackId).sort((a, b) => b.startDate.localeCompare(a.startDate))[0];
   const status = cycle ? STATUS_LABELS[cycle.status] : null;
   return (
-    <div className="p73-grid">
-      <div className="p73-span-12"><ResearchPanel planner={planner} /></div>
-      <div className="p73-span-12"><CulinaryPanel knowledge={planner.researchStatus?.culinary} compact /></div>
-      <div className="p73-span-7 p73-stack" style={{ gap: 18 }}>
+    <div className="fp-overview">
+      <PlannerHero controller={controller} cycle={cycle} planner={planner} />
+      {cycle ? <MenuCard key={cycle.id} cycle={cycle} controller={controller} planner={planner} /> : null}
+      <div className="fp-logistics-grid">
         {cycle ? <article className="p73-card">
           <div className="p73-card-head">
             <div><p className="p73-kicker">Cyclus {shortDate(cycle.startDate)} – {shortDate(cycle.endDate)}</p><h2>{status?.label}</h2><p>{cycle.cartNote ?? 'Mandje nog niet bijgewerkt.'}</p></div>
@@ -289,21 +312,17 @@ function Overview({ controller, planner, shopping }: { controller: AppController
             {decision.run ? <button type="button" className="p73-btn primary" disabled={planner.busy != null} onClick={() => void planner.runNow()}>{planner.busy === 'run' ? <Spinner /> : <ChefHat size={16} />}Plan nieuwe cyclus</button> : null}
           </div>
           <p className="muted small" style={{ margin: '10px 0 0' }}>De app vult alleen het mandje. Bestellen en betalen doe je zelf, in de Picnic-app of na jouw akkoord in Boodschappen. Producten die je zelf toevoegde blijven staan.</p>
-          {cycle.notes.length ? <ul className="muted small" style={{ margin: '10px 0 0', paddingLeft: 18 }}>{cycle.notes.map((note) => <li key={note}>{note}</li>)}</ul> : null}
-          <p className="muted small" style={{ margin: '6px 0 0' }}>{cycle.discovery.note}</p>
+          {cycle.notes.length ? <details className="fp-cycle-notes"><summary>Goed om te weten ({cycle.notes.length})</summary><ul>{cycle.notes.map((note) => <li key={note}>{note}</li>)}</ul></details> : null}
         </article> : <article className="p73-card">
           <div className="empty-p73"><ChefHat size={30} /><h3>Nog geen cyclus gepland</h3><p>{decision.run ? 'De cyclus van vandaag kan nu gepland worden.' : `De volgende cyclus begint op ${shortDate(state.settings.firstCycleDate > today ? state.settings.firstCycleDate : nextCycleStart(today, state.settings))}.`}</p>
             <button type="button" className="p73-btn primary" disabled={planner.busy != null || !decision.run} onClick={() => void planner.runNow()}>{planner.busy === 'run' ? <Spinner /> : <ChefHat size={16} />}Plan nu</button></div>
         </article>}
-        {cycle ? <MenuCard cycle={cycle} controller={controller} planner={planner} /> : null}
-      </div>
-      <div className="p73-span-5 p73-stack" style={{ gap: 18 }}>
-        <SpiceSetupCard controller={controller} />
-        <QuestionsCard controller={controller} />
         {cycle ? <DeliveryCard cycle={cycle} controller={controller} planner={planner} shopping={shopping} /> : null}
         {cycle ? <BudgetCard cycle={cycle} /> : null}
-        {previous ? <FeedbackCard key={previous.id} cycle={previous} controller={controller} /> : null}
       </div>
+      <div className="fp-stock-prompts"><SpiceSetupCard controller={controller} /><QuestionsCard controller={controller} /></div>
+      {previous ? <FeedbackCard key={previous.id} cycle={previous} controller={controller} /> : null}
+      <details className="fp-chef-backstage"><summary><span className="fp-chef-mark"><Sparkles size={17} aria-hidden="true" /></span><span><strong>Wat je chef heeft uitgezocht</strong><small>Onderzoek, ontdekkingen en je groeiende repertoire</small></span></summary><div className="fp-chef-backstage__content"><ResearchPanel planner={planner} /><CulinaryPanel knowledge={planner.researchStatus?.culinary} compact /></div></details>
     </div>
   );
 }
@@ -337,6 +356,7 @@ function StockTab({ controller }: { controller: AppController }) {
           return <div key={item.itemId} className="p73-row between" style={{ borderBottom: '1px solid var(--line-soft)', padding: '6px 0' }}>
             <label className="p73-row" style={{ gap: 8, flex: 1, minWidth: 0, cursor: 'pointer' }}>
               <RowCheck id={item.itemId} label={ingredientName(item.itemId)} selected={selected} setSelected={setSelected} />
+              <PlannerImage kind="product" className="planner-ingredient-thumb" category={ingredient?.category} label={ingredientName(item.itemId)} />
               <span>{ingredientName(item.itemId)} <span className={`pill ${tone}`} title={estimate?.reason}>{estimate ? INVENTORY_STATUS_LABELS[estimate.status] : 'Onbekend'}</span></span>
             </label>
             <div className="p73-row" style={{ gap: 4 }}>
@@ -359,7 +379,7 @@ function FreezerTab({ controller }: { controller: AppController }) {
     <div className="p73-stack" style={{ gap: 18 }}>
       <Notice tone="info" title="Veilig bewaren">Restjes in de koelkast: binnen 2 dagen opeten. Zelfgemaakte diepvriesmaaltijden plant de app binnen 60 dagen (vis 30 dagen) en vraagt na 45 dagen of de portie er nog is.</Notice>
       {checks.length ? checks.map(({ portion, needsConfirmation, expired, daysLeft }) => <article key={portion.id} className="p73-card">
-        <div className="p73-card-head"><div><h2>{portion.name}</h2><p>{portion.portions} {portion.portions === 1 ? 'portie' : 'porties'} · ingevroren {shortDate(portion.frozenOn)} · {expired ? 'over de aanbevolen datum' : `nog ${daysLeft} dagen`}{portion.status === 'planned' ? ' · ingepland' : ''}</p></div><Snowflake size={20} color="var(--muted)" /></div>
+        <div className="p73-card-head"><div className="p73-row" style={{ gap: 10 }}><PlannerImage kind="product" className="planner-ingredient-thumb" category="diepvries" label={portion.name} /><div><h2>{portion.name}</h2><p>{portion.portions} {portion.portions === 1 ? 'portie' : 'porties'} · ingevroren {shortDate(portion.frozenOn)} · {expired ? 'over de aanbevolen datum' : `nog ${daysLeft} dagen`}{portion.status === 'planned' ? ' · ingepland' : ''}</p></div></div></div>
         {expired ? <Notice tone="warn" title="Liever weggooien">Deze portie is ouder dan de veilige bewaartermijn.</Notice> : null}
         {needsConfirmation && !expired ? <Notice tone="info" title="Is deze portie er nog?" /> : null}
         <div className="p73-row" style={{ marginTop: 10 }}>
@@ -368,48 +388,6 @@ function FreezerTab({ controller }: { controller: AppController }) {
           <button type="button" className="p73-btn ghost small" onClick={() => controller.apply(freezerAction(portion.id, 'discarded'))}>Weggegooid</button>
         </div>
       </article>) : <p className="muted">De vriezer is leeg. Bij grote batches plant de app een extra portie om in te vriezen.</p>}
-    </div>
-  );
-}
-
-function HistoryTab({ controller }: { controller: AppController }) {
-  const state = plannerState(controller.data);
-  const entries = [...state.history].sort((a, b) => b.plannedFor.localeCompare(a.plannedFor)).slice(0, 80);
-  const share = recentNoveltyShare(state.history, state.cycles.map((cycle) => cycle.startDate).sort().slice(-4));
-  return (
-    <div className="p73-stack" style={{ gap: 18 }}>
-      <article className="p73-card"><div className="stat-row">
-        <Stat label="Nieuwe gerechten (laatste 4 cycli)" value={share == null ? '—' : `${Math.round(share * 100)}%`} hint={`doel ${Math.round(state.settings.noveltyTarget * 100)}%`} />
-        <Stat label="Zelfde gerecht pas weer na" value={`${state.settings.cooldownDays} dagen`} />
-        <Stat label="Gerechten in geschiedenis" value={nlNumber(new Set(state.history.map((entry) => entry.recipeId)).size)} />
-      </div></article>
-      <article className="p73-card">
-        {entries.length ? entries.map((entry) => <div key={entry.id} className="p73-row between" style={{ borderBottom: '1px solid var(--line-soft)', padding: '6px 0' }}>
-          <span><strong>{entry.name}</strong><br /><small className="muted">{shortDate(entry.plannedFor)} · {SLOT_LABELS[entry.slot]} · {OUTCOME_LABELS[entry.outcome]}{entry.wasNew ? ' · nieuw' : ''} · {entry.nutrition.kcal} kcal, {entry.nutrition.protein} g eiwit{entry.source.url ? ' · online recept' : ''}</small></span>
-          <div className="chip-set">
-            <button type="button" className={`chip-toggle${entry.rating === 'liked' ? ' on' : ''}`} onClick={() => controller.apply(rateRecipe(entry.recipeId, entry.rating === 'liked' ? undefined : 'liked'))}>Lekker</button>
-            <button type="button" className={`chip-toggle${entry.rating === 'disliked' ? ' on' : ''}`} onClick={() => controller.apply(rateRecipe(entry.recipeId, entry.rating === 'disliked' ? undefined : 'disliked'))}>Minder</button>
-          </div>
-        </div>) : <p className="muted">Nog geen maaltijden in de geschiedenis.</p>}
-      </article>
-    </div>
-  );
-}
-
-function FavoritesTab({ controller }: { controller: AppController }) {
-  const state = plannerState(controller.data);
-  const recipes = new Map(allRecipes(controller.data).map((recipe) => [recipe.id, recipe]));
-  const favorites = favoriteDishes(state, controller.data.favoriteRecipeIds);
-  return (
-    <div className="p73-stack" style={{ gap: 18 }}>
-      <article className="p73-card">
-        <div className="p73-card-head"><div><h2>Favoriete gerechten</h2><p>Komen vaker terug, na de afkoelperiode van {state.settings.cooldownDays} dagen.</p></div></div>
-        {favorites.length ? <ul style={{ margin: 0, paddingLeft: 18 }}>{favorites.map((id) => <li key={id}>{recipes.get(id)?.name ?? id}</li>)}</ul> : <p className="muted">Nog geen favorieten. Geef “Lekker” of “Nog eens” in de feedback.</p>}
-      </article>
-      <article className="p73-card">
-        <div className="p73-card-head"><div><h2>Liever niet meer</h2><p>Alleen gerechten waarvan je expliciet “niet meer” zei.</p></div></div>
-        {state.taste.blockedRecipeIds.length ? state.taste.blockedRecipeIds.map((id) => <div key={id} className="p73-row between" style={{ padding: '4px 0' }}><span>{recipes.get(id)?.name ?? id}</span><button type="button" className="p73-btn ghost small" onClick={() => controller.apply(updateTaste({ blockedRecipeIds: state.taste.blockedRecipeIds.filter((item) => item !== id) }))}>Toch weer toestaan</button></div>) : <p className="muted">Geen geblokkeerde gerechten.</p>}
-      </article>
     </div>
   );
 }
@@ -469,7 +447,7 @@ export function FoodPlannerPage({ controller, planner, shopping, tab, setTab }: 
   const active = TABS.some((item) => item.id === tab) ? tab : 'overview';
   const signedOut = controller.syncStatus === 'auth_required' || controller.syncStatus === 'local_only';
   return (
-    <section className="page p73">
+    <section className="page p73 food-planner-visual">
       <header className="p73-title">
         <div><p className="p73-kicker">Maaltijden, onderzoek en boodschappen</p><h1>Food Planner</h1></div>
       </header>
@@ -480,8 +458,8 @@ export function FoodPlannerPage({ controller, planner, shopping, tab, setTab }: 
       {active === 'overview' ? <Overview controller={controller} planner={planner} shopping={shopping} /> : null}
       {active === 'stock' ? <StockTab controller={controller} /> : null}
       {active === 'freezer' ? <FreezerTab controller={controller} /> : null}
-      {active === 'history' ? <HistoryTab controller={controller} /> : null}
-      {active === 'favorites' ? <FavoritesTab controller={controller} /> : null}
+      {active === 'history' ? <PlannerHistory controller={controller} /> : null}
+      {active === 'favorites' ? <PlannerFavorites controller={controller} /> : null}
       {active === 'knowledge' ? <CulinaryPanel knowledge={planner.researchStatus?.culinary} /> : null}
       {active === 'taste' ? <TasteTab controller={controller} /> : null}
       {active === 'settings' ? <SettingsTab controller={controller} planner={planner} /> : null}

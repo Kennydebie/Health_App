@@ -1,4 +1,5 @@
 import { getIngredient } from '../../src/data/project73/ingredients';
+import { safePicnicImageUrl } from '../../src/lib/project73/plannerImages';
 import { budgetCategory } from '../../src/lib/foodPlanner/budget';
 import { conflictingAllergens, finalizeItem, isAcceptableProduct, shoppingTotals } from '../../src/lib/project73/grocery';
 import { packageCoverage, parsePackageSize } from '../../src/lib/project73/units';
@@ -94,7 +95,9 @@ export async function recordProductSearch(db: D1Database, userId: string, query:
     const peers = fits ? live.filter((item) => item.productId !== product.productId && isAcceptableProduct(ingredient, item)).slice(0, 6).map((item) => ({ productId: item.productId, name: item.name, priceCents: item.priceCents, packageSize: item.unitQuantity })) : [];
     const next: ProductKnowledge = { ...current, product, ingredientIds, queries: [...new Set([...current.queries, query.slice(0, 160)])].slice(-12), verifiedAt: at, origin: options.origin, alternatives: peers };
     const justObserved = current.verifiedAt && Date.parse(at) - Date.parse(current.verifiedAt) >= 0 && Date.parse(at) - Date.parse(current.verifiedAt) < 60_000;
-    if (justObserved && current.origin === options.origin && JSON.stringify(current.product) === JSON.stringify(product) && JSON.stringify(current.ingredientIds) === JSON.stringify(ingredientIds) && current.queries.includes(query.slice(0, 160))) continue;
+    if (justObserved && current.origin === options.origin
+      && JSON.stringify({ ...current.product, imageMetadata: undefined }) === JSON.stringify({ ...product, imageMetadata: undefined })
+      && JSON.stringify(current.ingredientIds) === JSON.stringify(ingredientIds) && current.queries.includes(query.slice(0, 160))) continue;
     statements.push(...knowledgeWrites(db, userId, product.productId, next));
     statements.push(observation(db, userId, product.productId, 'search', query.slice(0, 160), { origin: options.origin, product, package: parsePackageSize(product.unitQuantity), alternatives: peers }, { ...options, observedAt: at }));
   }
@@ -166,17 +169,18 @@ export async function exploreCulinaryProducts(db: D1Database, userId: string, ad
   return { queries: unique.length, products: ids.size };
 }
 
-export async function getCulinaryProductSummary(db: D1Database, userId: string): Promise<{ productCount: number; products: CulinaryProductView[] }> {
+export async function getCulinaryProductSummary(db: D1Database, userId: string, imagesAllowed = false): Promise<{ productCount: number; products: CulinaryProductView[] }> {
   await ensureCulinaryProductsSchema(db);
   const count = await db.prepare('SELECT COUNT(*) AS count FROM project73_culinary_products WHERE user_id = ?').bind(userId).first<{ count: number }>();
   const products = (await readCulinaryProducts(db, userId, { limit: 30 })).filter((item) => item.product).map((item): CulinaryProductView => {
     const product = item.product!;
+    const imageUrl = imagesAllowed ? safePicnicImageUrl(product.imageUrl) : null;
     const at = item.verifiedAt ?? new Date().toISOString();
     const kit = mealKitName(product.name);
     const ready = !kit && readyMealName(product.name);
     const season = product.promoLabel && /seizoen|seizoens/i.test(product.promoLabel) ? product.promoLabel : null;
     const unusual = /\b(harissa|zaatar|za'atar|sumak|sumac|ras.el.hanout|dragon|tahin|tahini|miso|gochujang|saffraan|granaatappelmelasse|dukkah|chipotle)\b/i.test(product.name);
-    return { productId: product.productId, name: product.name, category: observedCategory(item), priceCents: product.priceCents, packageSize: product.unitQuantity, verifiedAt: item.verifiedAt, promoLabel: product.promoLabel, unavailable: product.isUnavailable, alternatives: item.alternatives, nutrition: item.details?.nutritionPer100 ?? null, seasonal: season ? { value: true, evidence: season, observedAt: at } : null, special: unusual ? { value: true, evidence: product.name, observedAt: at } : null, readyMeal: ready ? { value: true, evidence: product.name, observedAt: at } : null, mealKit: kit ? { value: true, evidence: product.name, observedAt: at } : null };
+    return { productId: product.productId, name: product.name, category: observedCategory(item), priceCents: product.priceCents, packageSize: product.unitQuantity, verifiedAt: item.verifiedAt, promoLabel: product.promoLabel, unavailable: product.isUnavailable, alternatives: item.alternatives, nutrition: item.details?.nutritionPer100 ?? null, seasonal: season ? { value: true, evidence: season, observedAt: at } : null, special: unusual ? { value: true, evidence: product.name, observedAt: at } : null, readyMeal: ready ? { value: true, evidence: product.name, observedAt: at } : null, mealKit: kit ? { value: true, evidence: product.name, observedAt: at } : null, imageUrl, imageMetadata: imageUrl ? product.imageMetadata ?? (item.verifiedAt ? { source: 'picnic', size: 'small', observedAt: item.verifiedAt } : null) : null };
   });
   return { productCount: count?.count ?? 0, products };
 }

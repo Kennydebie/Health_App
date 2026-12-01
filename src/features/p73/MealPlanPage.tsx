@@ -3,7 +3,7 @@ import { ChefHat, Clock3, Flame, Heart, Lock, LockOpen, RefreshCw, Search, Shuff
 import type { AppController } from '../../state/useAppData';
 import type { ShoppingController } from '../../state/useShopping';
 import type { Page } from '../../components/AppShell';
-import { FoodImage } from '../../components/FoodImage';
+import { PlannerImage } from './PlannerImage';
 import { Modal } from '../../components/Modal';
 import { PageSkeleton } from '../../components/Visuals';
 import { toDateKey } from '../../lib/date';
@@ -52,7 +52,7 @@ function MealCard({ meal, controller, shopping, onChoose }: { meal: PlannedMeal;
   return (
     <article className="meal-card fade-in">
       <div className="meal-card__top">
-        <FoodImage src={recipe.image ?? ''} alt={recipe.name} />
+        <PlannerImage recipe={{ ...recipe, slots: [meal.slot] }} className="food-image" />
         <div style={{ minWidth: 0 }}>
           <div className="p73-row between">
             <span className="meal-row__slot">{SLOT_LABELS[meal.slot]}{leftover ? ' · restje van gisteren' : ''}</span>
@@ -92,7 +92,7 @@ function MealCard({ meal, controller, shopping, onChoose }: { meal: PlannedMeal;
             const availability = availabilityFor(shopping, item.ingredient.id);
             return (
               <li key={item.ingredient.id}>
-                <span>{item.ingredient.name}{item.verified ? ' ✓' : ''}{availability ? <> · <span className={`pill ${availability.tone}`} style={{ minHeight: 20, fontSize: 11 }}>{availability.label}</span></> : null}</span>
+                <span className="p73-row" style={{ gap: 7 }}><PlannerImage kind="product" className="planner-ingredient-thumb" category={item.ingredient.category} label={item.ingredient.name} /><span>{item.ingredient.name}{item.verified ? ' ✓' : ''}{availability ? <> · <span className={`pill ${availability.tone}`} style={{ minHeight: 20, fontSize: 11 }}>{availability.label}</span></> : null}</span></span>
                 <span>{formatAmount(item.amount, item.unit)}{item.unit === 'piece' && item.ingredient.gramsPerPiece ? ` (≈${Math.round(item.amount * item.ingredient.gramsPerPiece)} g)` : ''}</span>
               </li>
             );

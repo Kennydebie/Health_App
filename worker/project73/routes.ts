@@ -20,10 +20,11 @@ export interface Project73Env {
   PICNIC_COUNTRY_CODE?: string;
   PICNIC_TOKEN_ENCRYPTION_KEY?: string;
   PICNIC_CHECKOUT_ENABLED?: string;
+  PICNIC_PRODUCT_IMAGES_ALLOWED?: string;
 }
 
 export interface Project73Deps {
-  liveAdapter?: (options: { authKey: string; deviceId: string; countryCode: 'NL' | 'DE' | 'FR' }) => PicnicAdapter;
+  liveAdapter?: (options: { authKey: string; deviceId: string; countryCode: 'NL' | 'DE' | 'FR'; productImagesAllowed?: boolean }) => PicnicAdapter;
   authenticator?: (countryCode: 'NL' | 'DE' | 'FR', deviceId: string) => PicnicAuthenticator;
   mockAdapter?: (userId: string) => PicnicAdapter;
 }
@@ -71,7 +72,7 @@ export async function resolveAdapter(env: Project73Env, deps: Project73Deps, use
   }
   const authKey = await decryptSecret(integration.encrypted_auth_key, integration.key_iv, env.PICNIC_TOKEN_ENCRYPTION_KEY, secretContext(userId));
   const live = deps.liveAdapter ?? createLiveAdapter;
-  return { adapter: live({ authKey, deviceId: integration.device_id, countryCode: countryCode(env) }), mode, demo: false };
+  return { adapter: live({ authKey, deviceId: integration.device_id, countryCode: countryCode(env), productImagesAllowed: env.PICNIC_PRODUCT_IMAGES_ALLOWED === 'true' }), mode, demo: false };
 }
 
 export async function markExpiredOnAuthError(env: Project73Env, userId: string, error: unknown) {
@@ -87,6 +88,7 @@ async function status(env: Project73Env, userId: string) {
     mode,
     countryCode: countryCode(env),
     encryptionConfigured: encryptionConfigured(env.PICNIC_TOKEN_ENCRYPTION_KEY),
+    productImagesAllowed: mode === 'live' && integration?.status === 'connected' && env.PICNIC_PRODUCT_IMAGES_ALLOWED === 'true',
     connection: integration ? { status: integration.status, connectedAt: integration.connected_at, lastCheckedAt: integration.last_checked_at } : null,
     checkout: { serverEnabled: checkoutFlag(env), userEnabled: Boolean(integration?.checkout_enabled), available: mode === 'live' && checkoutFlag(env) && Boolean(integration?.checkout_enabled) && integration?.status === 'connected' },
   });

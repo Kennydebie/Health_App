@@ -57,6 +57,15 @@ describe('persistent Picnic culinary product knowledge', () => {
     expect((await readCulinaryProducts(db, USER))[0].details?.productId).toBe('live-chicken');
   });
 
+  it('only serves a saved Picnic thumbnail when authorised for this display', async () => {
+    const db = createSqliteD1();
+    const imageUrl = 'https://storefront-prod.nl.picnicinternational.com/static/images/product_001/small.png';
+    const observedAt = '2026-12-01T10:00:00Z';
+    await recordProductSearch(db, USER, 'kipfilet', [product({ imageUrl })], { ingredientId: 'kipfilet', origin: 'ingredient_match', observedAt });
+    expect((await getCulinaryProductSummary(db, USER)).products[0].imageUrl).toBeNull();
+    expect((await getCulinaryProductSummary(db, USER, true)).products[0]).toMatchObject({ imageUrl, imageMetadata: { source: 'picnic', size: 'small', observedAt } });
+  });
+
   it('only treats matching ingredient peers as alternatives and never infers special ingredients from a promotion', async () => {
     const db = createSqliteD1();
     await recordProductSearch(db, USER, 'kipfilet', [product({ promoLabel: '1 + 1 gratis' }), product({ productId: 'not-chicken', name: 'Tomatensoep' })], { ingredientId: 'kipfilet', origin: 'ingredient_match' });

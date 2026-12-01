@@ -1,4 +1,5 @@
-import type { Cuisine, CookingMethod, FlavorProfile, NutrientsPer100 } from './project73';
+import type { Cuisine, CookingMethod, FlavorProfile, MealSlot, NutrientsPer100 } from './project73';
+import type { PicnicImageMetadata, PlannerImageMetadata } from './plannerImage';
 
 export type CulinarySourceAccess = 'web_page' | 'video_metadata' | 'video_transcript' | 'search_result' | 'unknown';
 
@@ -18,6 +19,11 @@ export interface CulinaryPremium {
 }
 
 export interface CulinaryRecipeView {
+  image?: string | null;
+  imageMetadata?: PlannerImageMetadata | null;
+  isFavorite?: boolean;
+  slots?: MealSlot[];
+  mainProtein?: string | null;
   id: string;
   name: string;
   cuisine: Cuisine | null;
@@ -39,6 +45,8 @@ export interface CulinaryRecipeView {
 }
 
 export interface CulinaryProductView {
+  imageUrl?: string | null;
+  imageMetadata?: PicnicImageMetadata | null;
   productId: string;
   name: string;
   category: string | null;

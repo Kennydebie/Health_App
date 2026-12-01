@@ -1,0 +1,67 @@
+.p73 .culinary-recipe-grid,
+.p73 .culinary-product-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 20px; align-items: start; }
+.p73 .culinary-recipe-card { overflow: hidden; min-width: 0; border: 1px solid var(--line); border-radius: 22px; background: var(--surface); box-shadow: 0 7px 22px rgba(0,0,0,.045); }
+.p73 .culinary-recipe-card__photo { position: relative; overflow: hidden; background: var(--surface-2); }
+.p73 .culinary-recipe-card__photo .planner-picture { width: 100%; aspect-ratio: 16 / 10; border-radius: 0; }
+.p73 .culinary-recipe-card__photo .planner-picture-credit { padding: 6px 12px; background: var(--surface); }
+.p73 .culinary-recipe-card__badges { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 7px; pointer-events: none; }
+.p73 .culinary-photo-badge { display: inline-flex; align-items: center; gap: 5px; padding: 6px 9px; color: #173c2c; background: #f9fcf5ee; border: 1px solid #ffffff99; border-radius: 999px; font-size: 12px; font-weight: 750; box-shadow: 0 2px 8px #0001; }
+.p73 .culinary-photo-badge--favorite { color: #805814; }
+.p73 .culinary-recipe-card__body { display: grid; align-content: start; gap: 9px; padding: 18px; }
+.p73 .culinary-recipe-card__body h3 { font-size: 19px; line-height: 1.28; letter-spacing: -.025em; margin: 0; }
+.p73 .culinary-eyebrow { color: var(--accent-strong, var(--accent)); font-size: 12px; font-weight: 750; margin: 0 0 6px; }
+.p73 .culinary-card-meta { display: flex; flex-wrap: wrap; gap: 7px 12px; color: var(--muted); font-size: 13px; }
+.p73 .culinary-card-meta > span { display: inline-flex; align-items: center; gap: 5px; }
+.p73 .culinary-card-nutrition { color: var(--muted); font-size: 13px; line-height: 1.6; margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); }
+.p73 .culinary-recipe-details { margin-top: 6px; border-top: 1px solid var(--line-soft); padding-top: 13px; }
+.p73 .culinary-recipe-details > summary { cursor: pointer; font-size: 16px; font-weight: 650; line-height: 1.5; }
+.p73 .culinary-recipe-details .ingredient-list { margin-top: 12px; }
+.p73 .culinary-library-filters { display: flex; align-items: end; flex-wrap: wrap; gap: 14px; margin-bottom: 14px; }
+.p73 .culinary-search { flex: 1 1 230px; }
+.p73 .culinary-library-filters label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; font-weight: 650; }
+.p73 .culinary-search > div { position: relative; }
+.p73 .culinary-search svg { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.p73 .culinary-search input,
+.p73 .culinary-cuisine select { min-height: 46px; width: 100%; border: 1px solid var(--line); border-radius: 13px; padding: 10px 13px; font: inherit; font-size: 16px; color: var(--text); background: var(--surface); }
+.p73 .culinary-search input { padding-left: 39px; }
+.p73 .culinary-cuisine { flex: 0 1 220px; min-width: 160px; }
+.p73 .culinary-filter-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.p73 .culinary-filter-pills button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 42px; padding: 8px 15px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font-size: 14px; font-weight: 650; cursor: pointer; }
+.p73 .culinary-filter-pills button[aria-pressed="true"] { color: var(--accent-strong, var(--accent)); background: var(--accent-soft); border-color: color-mix(in srgb,var(--accent) 45%,var(--line)); }
+.p73 .culinary-filter-hint { font-size: 13px; line-height: 1.5; margin: 14px 0 18px; }
+.p73 .culinary-empty { padding: 36px 20px; text-align: center; border: 1px dashed var(--line); border-radius: 18px; color: var(--muted); background: var(--surface-2); }
+.p73 .culinary-empty h3 { margin-top: 10px; font-size: 18px; }
+.p73 .culinary-empty p { max-width: 400px; margin: 9px auto 16px; line-height: 1.6; }
+.p73 .culinary-product-card { padding: 18px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); min-width: 0; }
+.p73 .culinary-product-card__photo { flex: 0 0 76px; width: 76px; height: 76px; border-radius: 14px; overflow: hidden; background: #fff; }
+.p73 .culinary-product-card__photo > :first-child { width: 100%; height: 100%; }
+.p73 .culinary-product-card__photo img { width: 100%; height: 100%; object-fit: contain; }
+.p73 .culinary-product-card .pill { white-space: normal; }
+.p73 .culinary-discovery { display: grid; grid-template-columns: minmax(150px, 30%) 1fr; overflow: hidden; border: 1px solid var(--line); border-radius: 20px; background: var(--accent-faint); }
+.p73 .culinary-discovery__photo { min-height: 190px; background: var(--surface-2); display: flex; }
+.p73 .culinary-discovery__photo > :first-child { width: 100%; height: 100%; display: flex; flex-direction: column; }
+.p73 .culinary-discovery__photo .planner-picture { flex: 1; border-radius: 0; aspect-ratio: auto; min-height: 170px; }
+.p73 .culinary-discovery__photo .planner-picture-credit { padding: 6px 12px; background: var(--surface); }
+.p73 .culinary-discovery__photo img { width: 100%; height: 100%; object-fit: cover; }
+.p73 .culinary-discovery__body { padding: 22px; align-self: center; }
+.p73 .culinary-discovery__body h3 { font-size: 23px; letter-spacing: -.03em; }
+.p73 .culinary-discovery__body > p:not(.p73-kicker) { color: var(--muted); line-height: 1.65; font-size: 14px; }
+.p73 .culinary-history-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 5px; }
+.p73 .culinary-history-actions button { min-height: 40px; }
+.p73 .culinary-history-actions .p73-btn { font-size: 14px; }
+.p73 .culinary-history-caption { display: flex; flex-wrap: wrap; gap: 6px 10px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.p73 .culinary-recipe-title-button { font: inherit; text-align: left; color: inherit; border: 0; padding: 0; background: none; cursor: pointer; }
+.p73 .culinary-recipe-title-button:hover { color: var(--accent); }
+.p73 .culinary-library-filters :focus-visible,
+.p73 .culinary-filter-pills button:focus-visible,
+.p73 .culinary-recipe-card button:focus-visible,
+.p73 .culinary-recipe-details summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 600px) {
+  .p73 .culinary-discovery { grid-template-columns: 1fr; }
+  .p73 .culinary-discovery__photo { min-height: 0; }
+  .p73 .culinary-discovery__photo > :first-child { height: auto; }
+  .p73 .culinary-discovery__photo .planner-picture { aspect-ratio: 16 / 8; flex: none; min-height: 0; }
+  .p73 .culinary-discovery__body { padding: 18px; }
+  .p73 .culinary-cuisine { flex: 1 1 100%; }
+  .p73 .culinary-recipe-card__body { padding: 16px; }
+}

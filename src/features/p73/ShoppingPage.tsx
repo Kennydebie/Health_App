@@ -3,29 +3,66 @@ import { ArrowRight, CalendarClock, Check, CircleSlash, ExternalLink, Leaf, Pack
 import type { AppController } from '../../state/useAppData';
 import type { ShoppingController } from '../../state/useShopping';
 import type { Page } from '../../components/AppShell';
-import { FoodImage } from '../../components/FoodImage';
+import { Modal } from '../../components/Modal';
 import { toDateKey } from '../../lib/date';
 import { getIngredient } from '../../data/project73/ingredients';
+import { budgetCategory } from '../../lib/foodPlanner/budget';
 import { suggestSwaps, type SwapSuggestion } from '../../lib/project73/optimizer';
 import { plannerContext } from '../../lib/project73/selectors';
 import { describeQuantity } from '../../lib/project73/units';
 import { euro, nlNumber, shortDate, timeWindow } from '../../lib/project73/format';
-import type { ShoppingItem } from '../../types/shopping';
+import type { CartLine, ShoppingItem } from '../../types/shopping';
 import { DemoBanner, Notice, SignInLink, Spinner } from './ui';
+import { PlannerImage } from './PlannerImage';
+import './shoppingVisual.css';
 
 const STATUS_TEXT: Record<ShoppingItem['status'], string> = {
   matched: '', unavailable: 'Niet leverbaar', no_match: 'Geen passend product', covered_by_pantry: 'In voorraad', staple_at_home: 'Basisvoorraad', removed: 'Niet bestellen', search_failed: 'Zoeken mislukt',
 };
 
 const PICNIC_APP_URL = 'https://picnic.app/nl/';
+const SHOP_GROUPS = { food: 'Eten', drinks: 'Drinken', household: 'Huishouden', other: 'Overig' } as const;
+const shopGroupEntries = Object.entries(SHOP_GROUPS) as Array<[keyof typeof SHOP_GROUPS, string]>;
 
-function ItemRow({ item, shopping }: { item: ShoppingItem; shopping: ShoppingController }) {
+interface ProductDetailView {
+  name: string;
+  category?: string | null;
+  imageUrl?: string | null;
+  quantity?: string | null;
+  priceCents?: number | null;
+  brand?: string | null;
+  promo?: string | null;
+  unavailable?: boolean;
+  nutrition?: ShoppingItem['nutritionPer100'];
+}
+
+function ProductDialog({ product, close }: { product: ProductDetailView; close: () => void }) {
+  const nutrition = product.nutrition;
+  return <Modal open onClose={close} title={product.name} subtitle={product.brand ?? undefined} size="medium">
+    <div className="p73 shop-detail">
+      <PlannerImage kind="product" src={product.imageUrl} category={product.category} label={product.name} className="shop-detail__picture" />
+      <div className="shop-detail__meta">
+        {product.quantity ? <span>{product.quantity}</span> : null}
+        {product.priceCents != null ? <strong>{euro(product.priceCents)}</strong> : null}
+        {product.promo ? <span className="pill good">{product.promo}</span> : null}
+        {product.unavailable ? <span className="pill warn">Niet leverbaar</span> : null}
+        {nutrition ? <div className="macro-line"><span>{nlNumber(nutrition.kcal)} kcal</span><span>{nlNumber(nutrition.protein, 1)} g eiwit</span><span>{nlNumber(nutrition.fiber, 1)} g vezels</span><small className="muted">Per 100 g/ml volgens het Picnic-etiket</small></div> : null}
+      </div>
+    </div>
+  </Modal>;
+}
+
+function ItemRow({ item, shopping, openProduct }: { item: ShoppingItem; shopping: ShoppingController; openProduct: (detail: ProductDetailView) => void }) {
   const line = item.lines[0];
   const product = line?.product;
   const inactive = item.status !== 'matched';
+  const category = getIngredient(item.ingredientId)?.category;
+  const productImage = shopping.status?.productImagesAllowed && product?.source === 'picnic' ? product.imageUrl : null;
   return (
     <div className={`shop-item${inactive ? ' muted' : ''}`}>
-      <FoodImage src={product?.imageUrl ?? getIngredient(item.ingredientId)?.image ?? ''} alt={product?.name ?? item.name} />
+      <button type="button" className="shop-photo-button" aria-label={`Bekijk ${product?.name ?? item.name}`} onClick={() => openProduct({ name: product?.name ?? item.name, category, imageUrl: productImage, quantity: product?.unitQuantity ?? describeQuantity(item.neededAmount, item.unit), priceCents: product?.priceCents, brand: product?.brand, promo: product?.promoLabel, unavailable: product?.isUnavailable, nutrition: item.nutritionPer100 })}>
+        <PlannerImage kind="product" src={productImage} category={category} label={product?.name ?? item.name} />
+      </button>
       <div className="shop-item__main">
         <strong>{product ? product.name : item.name}{product?.brand && product.source === 'picnic' ? <span className="muted"> · {product.brand}</span> : null}{product?.source === 'demo' ? <span className="pill demo" style={{ marginLeft: 6, minHeight: 18, fontSize: 10 }}>DEMO</span> : null}</strong>
         <span>
@@ -52,7 +89,7 @@ function ItemRow({ item, shopping }: { item: ShoppingItem; shopping: ShoppingCon
               const selected = line?.product.productId === alternative.product.productId;
               return (
                 <button key={alternative.product.productId} type="button" className={selected ? 'selected' : ''} disabled={alternative.product.isUnavailable || shopping.busy === 'item'} onClick={() => void shopping.updateItem({ action: 'select', ingredientId: item.ingredientId, productId: alternative.product.productId, count })}>
-                  <span><strong>{alternative.product.name}</strong> <span className="muted">{alternative.product.unitQuantity}{alternative.product.isUnavailable ? ' · niet leverbaar' : ''}{alternative.product.boughtBefore ? ' · eerder gekocht' : ''}</span></span>
+                  <span className="shop-row-with-photo"><PlannerImage kind="product" className="shop-thumb-small" category={category} src={shopping.status?.productImagesAllowed && alternative.product.source === 'picnic' ? alternative.product.imageUrl : null} label={alternative.product.name} /><span><strong>{alternative.product.name}</strong> <span className="muted">{alternative.product.unitQuantity}{alternative.product.isUnavailable ? ' · niet leverbaar' : ''}{alternative.product.boughtBefore ? ' · eerder gekocht' : ''}</span></span></span>
                   <span>{count}× {euro(alternative.product.priceCents)}</span>
                 </button>
               );
@@ -62,6 +99,13 @@ function ItemRow({ item, shopping }: { item: ShoppingItem; shopping: ShoppingCon
       ) : null}
     </div>
   );
+}
+
+function cartFallback(line: CartLine): { group: keyof typeof SHOP_GROUPS; category?: string } {
+  const name = line.name.toLowerCase();
+  if (/wasmiddel|toiletpapier|keukenpapier|vaatwas|allesreiniger|tandpasta|shampoo|zeep|afwas|vuilniszak/.test(name)) return { group: 'household', category: 'huishouden' };
+  if (/cola|thee|sap|limonade|koffie|water|frisdrank|kombucha/.test(name)) return { group: 'drinks', category: 'dranken' };
+  return { group: 'other' };
 }
 
 export function ShoppingPage({ controller, shopping, navigate, intent, clearIntent, checkoutReturn, clearCheckoutReturn }: {
@@ -78,6 +122,7 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
   const { plan, status, mealPlan, requirements, preview, syncResult, slots, attempt, busy, error } = shopping;
   const [confirmChecked, setConfirmChecked] = useState(false);
   const [swapApplied, setSwapApplied] = useState(false);
+  const [detailProduct, setDetailProduct] = useState<ProductDetailView | null>(null);
   const pollCount = useRef(0);
   const live = status?.mode === 'live';
   const connected = status?.connection?.status === 'connected';
@@ -133,6 +178,15 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
   }, [plan]);
 
   const cartTotal = syncResult?.cart.totalCents ?? preview?.cart.totalCents ?? null;
+  const cartContents = syncResult?.cart ?? preview?.cart;
+  const productsById = new Map((plan?.items ?? []).flatMap((item) => item.lines.map(({ product }) => [product.productId, { product, item }] as const)));
+  const cartLinesById = new Map(cartContents?.lines.map((line) => [line.productId, line]));
+  const productPhotosAllowed = status?.productImagesAllowed === true;
+  const cartProducts = cartContents?.lines.map((line) => {
+    const match = productsById.get(line.productId);
+    const group = match ? { group: budgetCategory(match.item.ingredientId, getIngredient), category: getIngredient(match.item.ingredientId)?.category } : cartFallback(line);
+    return { line, ...group, imageUrl: productPhotosAllowed && cartContents.source === 'picnic' ? line.imageUrl ?? match?.product.imageUrl : null };
+  }) ?? [];
   const selectedSlot = slots?.find((slot) => slot.isSelected) ?? null;
   const checkoutAvailable = Boolean(status?.checkout.available && plan?.source === 'picnic');
   const steps = [
@@ -198,9 +252,12 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
               </>
             ) : (
               <div className="shop-items">
-                {groups.buy.map((item) => <ItemRow key={item.ingredientId} item={item} shopping={shopping} />)}
-                {groups.problems.length ? <><h3 style={{ margin: '10px 0 2px' }}>Niet gevonden of niet leverbaar</h3>{groups.problems.map((item) => <ItemRow key={item.ingredientId} item={item} shopping={shopping} />)}</> : null}
-                {groups.skipped.length ? <details><summary className="muted small" style={{ cursor: 'pointer' }}>Niet nodig om te kopen ({groups.skipped.length})</summary><div className="shop-items" style={{ marginTop: 8 }}>{groups.skipped.map((item) => <ItemRow key={item.ingredientId} item={item} shopping={shopping} />)}</div></details> : null}
+                {shopGroupEntries.map(([id, title]) => {
+                  const items = groups.buy.filter((item) => budgetCategory(item.ingredientId, getIngredient) === id);
+                  return items.length ? <section key={id} className={`shop-section shop-section--${id}`} aria-label={title}><h3>{title} <small>{items.length}</small></h3>{items.map((item) => <ItemRow key={item.ingredientId} item={item} shopping={shopping} openProduct={setDetailProduct} />)}</section> : null;
+                })}
+                {groups.problems.length ? <><h3 style={{ margin: '10px 0 2px' }}>Niet gevonden of niet leverbaar</h3>{groups.problems.map((item) => <ItemRow key={item.ingredientId} item={item} shopping={shopping} openProduct={setDetailProduct} />)}</> : null}
+                {groups.skipped.length ? <details><summary className="muted small" style={{ cursor: 'pointer' }}>Niet nodig om te kopen ({groups.skipped.length})</summary><div className="shop-items" style={{ marginTop: 8 }}>{groups.skipped.map((item) => <ItemRow key={item.ingredientId} item={item} shopping={shopping} openProduct={setDetailProduct} />)}</div></details> : null}
                 <div className="p73-row"><button type="button" className="p73-btn ghost small" onClick={() => void shopping.prepare({ demo: plan.source === 'demo' })} disabled={busy != null}><RefreshCw size={14} />Opnieuw zoeken</button><span className="muted small">Gezocht op {shortDate(plan.createdAt.slice(0, 10))} om {new Date(plan.createdAt).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' })}</span></div>
               </div>
             )}
@@ -251,7 +308,10 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
                 <div className="p73-stack" style={{ marginTop: 10 }}>
                   {preview.diff.operations.length ? (
                     <ul className="diff-list">
-                      {preview.diff.operations.map((operation) => <li key={operation.productId} className={operation.action}><span>{operation.name}</span><b>{operation.action === 'add' ? `+${operation.count}` : `−${operation.count}`} ({operation.fromCount} → {operation.toCount})</b></li>)}
+                      {preview.diff.operations.map((operation) => {
+                        const planned = productsById.get(operation.productId);
+                        return <li key={operation.productId} className={operation.action}><span className="shop-row-with-photo"><PlannerImage kind="product" className="shop-thumb-small" category={planned ? getIngredient(planned.item.ingredientId)?.category : undefined} src={productPhotosAllowed && preview.cart.source === 'picnic' ? cartLinesById.get(operation.productId)?.imageUrl ?? planned?.product.imageUrl : null} label={operation.name} />{operation.name}</span><b>{operation.action === 'add' ? `+${operation.count}` : `−${operation.count}`} ({operation.fromCount} → {operation.toCount})</b></li>;
+                      })}
                     </ul>
                   ) : <Notice tone="good" title="Je mandje is al up-to-date" />}
                   {preview.diff.alreadyInCart.length ? <p className="muted small" style={{ margin: 0 }}>Al in je mandje en meegeteld: {preview.diff.alreadyInCart.map((item) => `${item.count}× ${item.name}`).join(', ')}.</p> : null}
@@ -267,6 +327,15 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
                   {plan.items.some((item) => item.status === 'matched' && item.wasteRisk === 'none' && item.surplusAmount > 0) ? <button type="button" className="p73-btn ghost small" style={{ marginTop: 8 }} onClick={shopping.moveSurplusToPantry}>Houdbare restjes naar mijn voorraad</button> : null}
                 </div>
               ) : null}
+              {cartProducts.length ? <details className="shop-cart-overview">
+                <summary>In je mandje ({cartContents?.totalCount})</summary>
+                {shopGroupEntries.map(([id, label]) => {
+                  const products = cartProducts.filter((entry) => entry.group === id);
+                  return products.length ? <section key={id} className={`shop-section shop-section--${id}`} aria-label={label}><h3>{label}</h3>
+                    <ul>{products.map(({ line, category, imageUrl }) => <li key={line.productId}><button className="shop-cart-product" type="button" onClick={() => setDetailProduct({ name: line.name, category, imageUrl, quantity: line.unitQuantity, priceCents: line.priceCents, unavailable: line.isUnavailable, nutrition: productsById.get(line.productId)?.item.nutritionPer100 })}><PlannerImage kind="product" className="shop-thumb-small" category={category} src={imageUrl} label={line.name} /><span>{line.name}</span><b>{line.count}×</b></button></li>)}</ul>
+                  </section> : null;
+                })}
+              </details> : null}
             </article>
           ) : null}
 
@@ -329,6 +398,7 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
           ) : null}
         </aside>
       </div>
+      {detailProduct ? <ProductDialog product={detailProduct} close={() => setDetailProduct(null)} /> : null}
     </section>
   );
 }

@@ -108,12 +108,38 @@ capped at €5 and 10% of the usual food and drink budget. The cart always gets 
 If prices exceed the recorded ceiling or a product no longer matches, the app reports the
 block and preserves the cart.
 
+## Recipe and product images
+
+The planner, recipe details, history, favourites and culinary library display layered photos
+and placeholders. Recipe search accepts exact original files with verified Commons provenance
+or a clearly labelled illustration. Approved files are cached with licence, attribution, source
+and observation date in account-scoped D1 storage. The research round avoids unknown
+publisher photos. Existing recipe photos are kept where the source is supported. Image lookups
+are bounded and cached for seven days, including misses. The browser requests small images lazily.
+[Wikimedia Commons reuse](https://commons.wikimedia.org/wiki/Commons:Reusing_content_outside_Wikimedia/en)
+[Unsplash licence](https://unsplash.com/license)
+
+The existing Picnic connector exposes small catalogue and cart thumbnails. Their display is
+disabled by default and can be authorised with `PICNIC_PRODUCT_IMAGES_ALLOWED`. That mode uses
+only trusted Picnic image URLs returned by the connected account's normal calls, with URL and
+observation metadata saved with the product. The app does not download and republish Picnic images.
+Product lists, cart previews and details use recognisable category icons when a photo is absent,
+unavailable or its display has not been authorised.
+[Picnic terms, section 14](https://picnic.app/nl/algemene-voorwaarden/)
+
+The seven local images in `public/assets/food-planner/` were made using built-in ImageGen and
+optimised for the web. The prompts use a consistent editorial look with warm natural light,
+stoneware, olive and terracotta colours. Subjects are an overhead culinary hero, yoghurt and
+fruit, a bulgur lunch bowl, white fish, charred poultry, aubergine and chickpea stew, and beef
+with roast vegetables.
+
 ## Database
 
 `drizzle/0004_research_agent.sql` adds research rounds, account leases, cart ownership
 and scheduler evidence. The existing user data and Picnic connection are retained.
 `drizzle/0005_culinary_recipes.sql` and `drizzle/0006_culinary_products.sql` store the
 culinary knowledge, source links, recipe aliases and Picnic observations per account.
+`drizzle/0007_recipe_images.sql` adds recipe photo provenance and the bounded raster cache.
 All other planner state (cycles, inventory, questions, freezer, history, taste, signals,
 imported order ids) lives in the existing user-data payload (schema v15) and merges with the
 existing conflict handling. Data saved by the earlier, parallel Codex planner under the same

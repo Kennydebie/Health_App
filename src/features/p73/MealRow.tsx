@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Check, ChevronDown, Lock, Undo2 } from 'lucide-react';
-import { FoodImage } from '../../components/FoodImage';
+import { PlannerImage } from './PlannerImage';
 import { Modal } from '../../components/Modal';
 import type { AppController } from '../../state/useAppData';
 import type { PlannedMeal } from '../../types/project73';
@@ -65,7 +65,7 @@ export function MealRow({ meal, controller, onOpen }: { meal: PlannedMeal; contr
   const done = meal.status !== 'planned';
   return (
     <div className={`meal-row${done ? ' done' : ''}`}>
-      <FoodImage src={details.recipe.image ?? ''} alt={details.recipe.name} />
+      <PlannerImage recipe={{ ...details.recipe, slots: [meal.slot] }} className="food-image" />
       <button type="button" className="meal-row__body" style={{ border: 0, background: 'none', padding: 0, textAlign: 'left', color: 'inherit', cursor: onOpen ? 'pointer' : 'default' }} onClick={onOpen}>
         <span className="meal-row__slot">{SLOT_LABELS[meal.slot]}{meal.leftoverOfMealId ? ' · restje' : ''}{meal.locked ? <> · <Lock size={10} /></> : null}</span>
         <span className="meal-row__name">{details.recipe.name}</span>

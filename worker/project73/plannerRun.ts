@@ -601,7 +601,11 @@ async function runClaimed(env: PlannerEnv, deps: Project73Deps, userId: string, 
         discoveries = await researchRecipes(client, data, { repertoire, known: before, products });
       } catch { round.notes.push('Online onderzoek niet beschikbaar. De opgeslagen receptenbibliotheek wordt gebruikt.'); }
     } else if (!canResearch) round.notes.push('Online onderzoek is uitgeschakeld of OPENAI_API_KEY is niet ingesteld.');
-    const remembered = await rememberCulinaryRecipes(db, userId, discoveries, round.sources, existing, now);
+    const timeAvailableForImages = Date.parse(round.startedAt) + round.settings.maxSeconds * 1000 - Date.now();
+    const imageOptions = !options.fetcher && timeAvailableForImages > 15_000
+      ? { allowIllustrations: true, maxRecipes: 2, maxMs: 6000 }
+      : undefined;
+    const remembered = await rememberCulinaryRecipes(db, userId, discoveries, round.sources, existing, now, imageOptions);
     round.archivedRecipes = remembered.inserted;
     const discovered = [...new Map([...before, ...remembered.recipes].map((recipe) => [recipe.id, recipe])).values()];
     let delivery: PlanningCycle['delivery'] = null;
@@ -708,9 +712,11 @@ export async function readResearchStatus(env: PlannerEnv, userId: string, now = 
   const runInProgress = rounds.some((round) => round.status === 'running' && now.getTime() - Date.parse(round.updatedAt) < (round.settings.maxSeconds + 120) * 1000);
   const date = amsterdamDate(now);
   if (data) await importExistingCulinaryRecipes(env.DB, userId, data, now.toISOString());
+  const imageAccess = env.PICNIC_PRODUCT_IMAGES_ALLOWED === 'true'
+    && (await store.getIntegration(env.DB, userId))?.status === 'connected';
   const [recipePage, products] = await Promise.all([
     getCulinaryRecipePage(env.DB, userId, data, state),
-    getCulinaryProductSummary(env.DB, userId),
+    getCulinaryProductSummary(env.DB, userId, imageAccess),
   ]);
   const current = state.cycles.find((cycle) => cycle.startDate <= date && cycle.endDate >= date);
   const activeMenu = data?.mealPlans.find((plan) => plan.id === current?.mealPlanId);

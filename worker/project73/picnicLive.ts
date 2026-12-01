@@ -2,8 +2,9 @@ import PicnicClient from 'picnic-api';
 import type { NutrientsPer100 } from '../../src/types/project73';
 import type { CartSnapshot, DeliverySlotView, ProductCandidate, ProductDetails } from '../../src/types/shopping';
 import { PicnicIntegrationError, type PicnicAdapter, type PicnicAuthenticator } from './picnicAdapter';
+import { safePicnicImageUrl } from '../../src/lib/project73/plannerImages';
 
-interface LiveOptions { authKey: string; deviceId: string; countryCode: 'NL' | 'DE' | 'FR' }
+interface LiveOptions { authKey: string; deviceId: string; countryCode: 'NL' | 'DE' | 'FR'; productImagesAllowed?: boolean }
 
 /** Maps picnic-api errors to safe, typed errors. Response bodies are never passed on to the client. */
 export function translatePicnicError(error: unknown): PicnicIntegrationError {
@@ -81,11 +82,15 @@ export function parseNutritionRows(rows: Array<{ label: string; value: string | 
 
 export function createLiveAdapter(options: LiveOptions): PicnicAdapter {
   const client = new PicnicClient({ countryCode: options.countryCode, authKey: options.authKey, deviceId: options.deviceId });
-  const image = (imageId: string | null) => imageId ? client.catalog.getImageUrl(imageId, 'small') : null;
+  const image = (imageId: string | null, observedAt: string) => {
+    const imageUrl = options.productImagesAllowed && imageId ? safePicnicImageUrl(client.catalog.getImageUrl(imageId, 'small')) : null;
+    return { imageUrl, imageMetadata: imageUrl ? { source: 'picnic' as const, size: 'small' as const, observedAt } : null };
+  };
   return {
     source: 'picnic',
     async search(query) {
       const results = await withReadRetry(() => client.catalog.getSearchResults(query));
+      const observedAt = new Date().toISOString();
       const byId = new Map<string, ProductCandidate>();
       for (const section of results.products?.sections ?? []) {
         for (const tile of section.products) {
@@ -99,7 +104,7 @@ export function createLiveAdapter(options: LiveOptions): PicnicAdapter {
             priceCents: tile.displayPrice,
             originalPriceCents: tile.originalPrice,
             unitPriceText: tile.unitPrice,
-            imageUrl: image(tile.imageId),
+            ...image(tile.imageId, observedAt),
             isUnavailable: tile.isUnavailable,
             maxCount: 50,
             boughtBefore,
@@ -123,6 +128,7 @@ export function createLiveAdapter(options: LiveOptions): PicnicAdapter {
     },
     async getCart() {
       const cart = await withReadRetry(() => client.cart.getCart());
+      const observedAt = new Date().toISOString();
       return {
         cartId: cart.id,
         lines: cart.items.map((item) => ({
@@ -131,7 +137,7 @@ export function createLiveAdapter(options: LiveOptions): PicnicAdapter {
           count: item.quantity,
           priceCents: item.quantity > 0 ? Math.round(item.displayPrice / item.quantity) : item.displayPrice,
           unitQuantity: item.unitQuantity,
-          imageUrl: image(item.imageId),
+          ...image(item.imageId, observedAt),
           isUnavailable: item.isUnavailable,
         })),
         totalCents: cart.totalPrice,

@@ -51,4 +51,18 @@ describe('CulinaryPanel source and knowledge evidence', () => {
     expect(markup).toContain('1 van 1 opgeslagen recepten zichtbaar.');
     expect(markup).not.toContain('Toon oudere recepten');
   });
+
+  it('labels photo cards and searchable filters without presenting an illustration as a recipe photo', () => {
+    const data = knowledge();
+    data.recipes[0].isFavorite = true;
+    const markup = renderToStaticMarkup(createElement(CulinaryPanel, { knowledge: data }));
+    expect(markup).toContain('culinary-recipe-card__photo');
+    expect(markup).toContain('Sfeerbeeld');
+    expect(markup).toContain('type="search"');
+    expect(markup).toContain('Alle keukens');
+    expect(markup).toContain('aria-label="Filter opgeslagen recepten"');
+    expect(markup).toContain('Geprobeerd');
+    expect(markup).toContain('Nog te proberen');
+    expect(markup).toContain('opgehaalde recepten');
+  });
 });

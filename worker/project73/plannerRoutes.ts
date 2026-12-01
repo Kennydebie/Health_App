@@ -3,6 +3,7 @@ import { isSameSite, json, rateLimited, readBody } from './http';
 import { approveDelivery, readCulinaryRecipes, readResearchStatus, runPlanner, savePlannerResearchSettings, updateCycleCart, type PlannerEnv, type RunResult } from './plannerRun';
 import { researchSettingsSchema } from '../../src/lib/foodPlanner/researchSettings';
 import type { Project73Deps } from './routes';
+import { readCulinaryRecipeImage } from './recipeImages';
 
 const runSchema = z.object({ trigger: z.enum(['manual', 'app_open']) });
 const cycleSchema = z.object({ cycleId: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
@@ -33,6 +34,23 @@ export async function handlePlanner(request: Request, env: PlannerEnv, userId: s
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) return json({ code: 'invalid_offset' }, 400);
     try { return json(await readCulinaryRecipes(env, userId, offset)); }
     catch { return json({ code: 'persistence_unavailable', message: 'De culinaire kennisbank is niet beschikbaar.' }, 503); }
+  }
+  const image = /^\/api\/planner\/culinary\/images\/([a-zA-Z0-9_-]{1,120})$/.exec(path);
+  if (image && request.method === 'GET') {
+    if (!env.DB) return json({ code: 'persistence_unavailable' }, 503);
+    try {
+      const cached = await readCulinaryRecipeImage(env.DB, userId, image[1]);
+      if (!cached) return json({ code: 'not_found' }, 404);
+      return new Response(new Uint8Array(cached.bytes).buffer, {
+        headers: {
+          'Content-Type': cached.contentType,
+          'Content-Length': String(cached.bytes.length),
+          'Cache-Control': cached.cacheControl,
+          'Vary': 'Cookie, Authorization',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    } catch { return json({ code: 'persistence_unavailable' }, 503); }
   }
   if (request.method !== 'POST') return json({ code: 'not_found' }, 404);
   if (!isSameSite(request)) return json({ code: 'forbidden' }, 403);
