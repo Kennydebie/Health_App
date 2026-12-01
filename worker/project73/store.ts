@@ -1,6 +1,7 @@
 import { PROJECT73_SCHEMA_STATEMENTS } from '../../db/schema';
 import type { D1Database } from '../dataStore';
 import type { ShoppingPlan } from '../../src/types/shopping';
+import { ensurePlannerSchema } from '../foodPlanner/store';
 
 let schemaReady: WeakSet<object> = new WeakSet();
 
@@ -188,7 +189,8 @@ export async function writeCache(db: D1Database, key: string, value: unknown) {
 /** Removes every Project 73 server record for a user (integration, plans, operations, orders, caches). */
 export async function deleteProject73UserData(db: D1Database, userId: string, cachePrefix: string) {
   await ensureProject73Schema(db);
-  for (const table of ['project73_integrations', 'project73_shopping_plans', 'project73_cart_sync_operations', 'project73_order_attempts']) {
+  await ensurePlannerSchema(db);
+  for (const table of ['project73_integrations', 'project73_shopping_plans', 'project73_cart_sync_operations', 'project73_order_attempts', 'project73_planner_cycles', 'project73_planner_leases', 'project73_cart_ownership', 'project73_purchase_imports']) {
     await db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(userId).run();
   }
   await db.prepare('DELETE FROM project73_product_cache WHERE cache_key LIKE ?').bind(`${cachePrefix}%`).run();

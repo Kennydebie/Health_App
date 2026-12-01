@@ -85,6 +85,7 @@ export function packageCoverage(pkg: PackageQuantity, ingredient: Pick<Ingredien
     return ml == null ? null : ml * yieldFactor;
   }
   if (pkg.pieces != null) return pkg.pieces;
+  if (pkg.ml != null && ingredient.gramsPerPiece) return Math.max(1, Math.floor(pkg.ml / ingredient.gramsPerPiece));
   if (pkg.grams != null && ingredient.gramsPerPiece) return Math.floor((pkg.grams * yieldFactor) / ingredient.gramsPerPiece);
   return null;
 }

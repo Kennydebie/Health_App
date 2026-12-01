@@ -62,8 +62,8 @@ export function assessProgress(input: CoachInput): CoachAssessment {
       title: 'Nog te weinig metingen',
       message: rate
         ? `Je hebt ${rate.weighIns} wegingen over ${rate.spanDays} dagen. Na minstens 4 wegingen verspreid over 2 weken kan de app je tempo betrouwbaar beoordelen.`
-        : 'Weeg jezelf 1 tot 3 keer per week, ’s ochtends na het toilet. Na twee weken zie je hier je echte tempo.',
-      actions: ['Weeg jezelf deze week minstens twee keer.', ...actions],
+        : 'Weeg jezelf één keer per week, ’s ochtends na het toilet en vóór ontbijt. Na meerdere meetweken zie je een bruikbare trend.',
+      actions: ['Houd je vaste wekelijkse weegmoment aan.', ...actions],
       calorieAdjustment: null,
       confidence: 'laag',
     };
@@ -74,7 +74,7 @@ export function assessProgress(input: CoachInput): CoachAssessment {
   const [minRate, maxRate] = input.desiredBand;
   const intakeKnown = intakeIsReliable(adherence);
   const confidence = rate.weighIns >= 8 && rate.spanDays >= 21 ? 'hoog' : 'redelijk';
-  const canAdjust = rate.spanDays >= 21 && (input.daysSinceTargetChange == null || input.daysSinceTargetChange >= 14);
+  const canAdjust = rate.spanDays >= 35 && rate.weighIns >= 6 && (input.daysSinceTargetChange == null || input.daysSinceTargetChange >= 14);
 
   if (input.currentKg != null && rate.kgPerWeek > Math.max(maxRate + 0.2, input.currentKg * 0.01)) {
     return {

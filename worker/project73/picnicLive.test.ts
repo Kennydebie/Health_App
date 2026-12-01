@@ -63,7 +63,8 @@ describe('live Picnic adapter mapping (picnic-api 5.x shapes)', () => {
       { label: 'Eiwitten', value: '23,6 g' },
       { label: 'Zout', value: '0,15 g' },
     ];
-    expect(parseNutritionRows(rows)).toEqual({ kcal: 107, protein: 23.6, carbs: 0, fat: 1.4, fiber: 0 });
+    expect(parseNutritionRows(rows)).toEqual({ kcal: 107, protein: 23.6, carbs: 0, fat: 1.4, fiber: 0, fiberKnown: false });
+    expect(parseNutritionRows([...rows, { label: 'Vezels', value: '0 g' }])?.fiberKnown).toBe(true);
     expect(parseNutritionRows(rows.filter((row) => row.label !== 'Eiwitten'))).toBeNull();
     expect(parseNutritionRows([{ label: 'Per 100 g', value: null }, { label: 'Energie', value: '420 kJ' }, { label: 'Vet', value: '1 g' }, { label: 'Koolhydraten', value: '2 g' }, { label: 'Eiwit', value: '10 g' }])?.kcal).toBe(100);
   });

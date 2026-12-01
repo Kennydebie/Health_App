@@ -1,7 +1,8 @@
 import type { MealPlan, PantryItem, Recipe } from '../../types/project73';
 import type { ProductCandidate, ShoppingItem, ShoppingPlan } from '../../types/shopping';
 import { buildShoppingItem, consolidateRequirements, shoppingTotals } from './grocery';
-import { dayTotals, eligibleRecipes, replaceMeal, type PlannerContext } from './mealPlanner';
+import { dayTotals, eligibleRecipes, evaluatePlanQuality, replaceMeal, type PlannerContext } from './mealPlanner';
+import { dayIndex } from './weightTrend';
 
 export interface SwapSuggestion {
   mealId: string;
@@ -75,11 +76,15 @@ export function suggestSwaps(input: EvaluateInput, goal: 'waste' | 'cost', limit
     const options = eligibleRecipes(input.context, meal.slot).filter((recipe: Recipe) => recipe.id !== meal.recipeId
       && (goal === 'cost' || recipe.ingredients.some((item) => surplusIngredients.has(item.ingredientId))));
     for (const recipe of options) {
+      const window = input.context.preferences.repeatWindowDays ?? 7;
+      if ([...input.plan.meals.filter((item) => item.id !== meal.id), ...(input.context.recentMeals ?? [])].some((other) => other.recipeId === recipe.id && Math.abs(dayIndex(other.date) - dayIndex(meal.date)) < window)) continue;
       const plan = replaceMeal(input.plan, meal.id, input.context, input.plan.seed + 7, recipe.id);
+      const quality = evaluatePlanQuality(plan, input.context).days.find((item) => item.date === meal.date);
+      if (!quality || quality.fiber < (input.context.targets.fiber ?? 30) || quality.fruitGrams < 200 || quality.vegetablesGrams < 250 || quality.protein < input.context.targets.protein * 0.95) continue;
       const priced = repriceWithKnownProducts(plan, input);
       if (!priced) continue;
       const day = dayTotals(plan.meals.filter((item) => item.date === meal.date), recipes, input.context.lookup, input.context.overrides);
-      if (day.protein < input.context.targets.protein - 15 || Math.abs(day.kcal - input.context.targets.kcal) > input.context.targets.kcal * 0.06) continue;
+      if (day.protein < input.context.targets.protein * 0.95 || Math.abs(day.kcal - input.context.targets.kcal) > input.context.targets.kcal * 0.05) continue;
       const costDeltaCents = priced.totals.costCents - baseline.totals.costCents;
       const wasteDeltaCents = perishableSurplusCents(priced.items) - baselineWaste;
       if (goal === 'waste' && !(wasteDeltaCents < -25 && costDeltaCents <= 75)) continue;

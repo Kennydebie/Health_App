@@ -1,4 +1,4 @@
-import type { CartSnapshot, DeliverySlotView, ProductCandidate, ProductDetails, ProductSource } from '../../src/types/shopping';
+import type { CartSnapshot, CompletedPurchase, DeliverySlotView, ProductCandidate, ProductDetails, ProductSource } from '../../src/types/shopping';
 
 /**
  * Everything the app needs from Picnic, behind one interface. The live adapter talks to Picnic
@@ -13,6 +13,7 @@ export interface PicnicAdapter {
   removeFromCart(productId: string, count: number): Promise<void>;
   getDeliverySlots(): Promise<DeliverySlotView[]>;
   setDeliverySlot(slotId: string): Promise<void>;
+  readCompletedPurchases?(): Promise<CompletedPurchase[]>;
   startCheckout(mts: number): Promise<{ orderId: string; totalCents: number; expiresAt: string | null }>;
   initiatePayment(orderId: string, returnUrl: string): Promise<{ transactionId: string; redirectUrl: string | null }>;
   checkoutStatus(transactionId: string): Promise<string>;

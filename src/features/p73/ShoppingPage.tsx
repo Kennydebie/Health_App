@@ -82,7 +82,7 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
   const live = status?.mode === 'live';
   const connected = status?.connection?.status === 'connected';
   const needsDemoChoice = live && !connected;
-  const planIsCurrent = Boolean(plan && mealPlan && plan.mealPlanId === mealPlan.id);
+  const planIsCurrent = shopping.planIsCurrent;
 
   useEffect(() => {
     if (intent !== 'prepare' || !status) return;
@@ -114,7 +114,7 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
     const input = { plan: mealPlan, shopping: plan, context: plannerContext(data, today), pantry: data.pantry, fromDate: today, staplesAtHome: data.planningPreferences.staplesAtHome };
     const waste = suggestSwaps(input, 'waste', 2);
     const budgetCents = plan.budgetCents;
-    const cost = budgetCents != null && plan.totals.consumedCostCents > budgetCents ? suggestSwaps(input, 'cost', 2) : [];
+    const cost = budgetCents != null && plan.totals.costCents > budgetCents ? suggestSwaps(input, 'cost', 2) : [];
     return [...waste, ...cost.filter((item) => !waste.some((other) => other.mealId === item.mealId))];
   }, [plan, mealPlan, planIsCurrent, data, today]);
 
@@ -169,6 +169,8 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
       {needsDemoChoice && !plan ? <Notice tone="info" title="Picnic nog niet gekoppeld">Koppel je account in Instellingen om echte producten en prijzen te zien, of bekijk eerst een demo.</Notice> : null}
       {status?.connection?.status === 'expired' ? <Notice tone="warn" title="Picnic-sessie verlopen">Log opnieuw in via Instellingen → Picnic.</Notice> : null}
       {error ? <Notice tone="bad" title="Dat lukte niet">{error}</Notice> : null}
+      {plan && !planIsCurrent ? <Notice tone="warn" title="Je boodschappen moeten opnieuw worden berekend">Je maaltijden, voorraad of doelen zijn gewijzigd. De oude lijst kan je mandje niet meer aanpassen.</Notice> : null}
+      {plan && planIsCurrent && !shopping.canSync ? <Notice tone="warn" title="Eerst je lijst compleet en binnen budget">Controleer ontbrekende producten, aantallen en de prijs van hele verpakkingen. Je mandje blijft geblokkeerd tot dit klopt.</Notice> : null}
 
       <div className="p73-grid">
         <div className="p73-span-8 p73-stack" style={{ gap: 18 }}>
@@ -234,12 +236,14 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
                 <div><span>Producten ({plan.totals.packageCount} verpakkingen)</span><span>{euro(plan.totals.costCents)}</span></div>
                 <div className="muted"><span>Waarvan je opeet in dit plan</span><span>{euro(plan.totals.consumedCostCents)}</span></div>
                 <div className="muted"><span>Blijft over (voorraad/restjes)</span><span>{euro(plan.totals.surplusCostCents)}</span></div>
-                {plan.budgetCents != null ? <div className={plan.totals.consumedCostCents > plan.budgetCents ? '' : 'muted'}><span>Budget voor {mealPlan.days} dagen (opgegeten)</span><span>{euro(plan.budgetCents)}</span></div> : null}
+                {plan.budgetCents != null ? <div className={plan.totals.costCents > plan.budgetCents ? '' : 'muted'}><span>Budget voor {mealPlan.days} dagen (hele verpakkingen)</span><span>{euro(plan.budgetCents)}</span></div> : null}
                 <div className="grand"><span>Totaal producten</span><span>{euro(plan.totals.costCents)}</span></div>
               </div>
-              {plan.budgetCents != null && plan.totals.consumedCostCents > plan.budgetCents ? <div style={{ marginTop: 10 }}><Notice tone="warn" title="Boven je budget">Wat je in dit plan opeet kost meer dan je budget. Kies “Goedkoopst” of pas een wissel toe.</Notice></div> : null}
+              {plan.budgetCents != null && plan.totals.costCents > plan.budgetCents ? <div style={{ marginTop: 10 }}><Notice tone="warn" title="Boven je budget">De hele verpakkingen kosten meer dan je budget. Kies “Goedkoopst” of pas een wissel toe.</Notice></div> : null}
               {plan.totals.unavailableCount + plan.totals.noMatchCount > 0 ? <p className="muted small" style={{ margin: '10px 0 0' }}>{plan.totals.unavailableCount + plan.totals.noMatchCount} ingrediënt(en) zonder product. Kies een vervanger of koop elders.</p> : null}
               <p className="muted small" style={{ margin: '10px 0 0' }}>Bezorgkosten en statiegeld rekent Picnic in je mandje; je ziet het echte totaal vóór het bestellen.</p>
+              {plan.source === 'picnic' && plan.items.some((item) => item.nutritionPer100) ? <button type="button" className="p73-btn ghost small" onClick={shopping.applyProductLabels}>Gebruik etiketten en herbereken mijn plan</button> : null}
+              <p className="muted small">Bij overname van productetiketten worden toekomstige porties bijgewerkt. Zoek daarna je boodschappen opnieuw; een oud mandje wordt nooit automatisch aangepast.</p>
             </article>
           ) : null}
 
@@ -247,7 +251,7 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
             <article className="p73-card">
               <div className="p73-card-head"><div><h2>Picnic-mandje</h2><p>Eerst zie je precies wat er verandert.</p></div><ShoppingBasket size={20} color="var(--muted)" /></div>
               <label className="switch" style={{ paddingTop: 0 }}><span>Tel wat al in je mandje ligt mee<p>Voorkomt dubbele producten.</p></span><input type="checkbox" checked={shopping.countExistingItems} onChange={(event) => shopping.setCountExistingItems(event.target.checked)} /></label>
-              {!preview ? <button type="button" className="p73-btn secondary block" style={{ marginTop: 10 }} disabled={busy != null || shopping.signedOut} onClick={() => void shopping.loadPreview()}>{busy === 'preview' ? <Spinner /> : null}Bekijk wijzigingen</button> : (
+              {!preview ? <button type="button" className="p73-btn secondary block" style={{ marginTop: 10 }} disabled={busy != null || shopping.signedOut || !shopping.canSync} onClick={() => void shopping.loadPreview()}>{busy === 'preview' ? <Spinner /> : null}Bekijk wijzigingen</button> : (
                 <div className="p73-stack" style={{ marginTop: 10 }}>
                   {preview.diff.operations.length ? (
                     <ul className="diff-list">
@@ -256,8 +260,9 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
                   ) : <Notice tone="good" title="Je mandje is al up-to-date" />}
                   {preview.diff.alreadyInCart.length ? <p className="muted small" style={{ margin: 0 }}>Al in je mandje en meegeteld: {preview.diff.alreadyInCart.map((item) => `${item.count}× ${item.name}`).join(', ')}.</p> : null}
                   {preview.diff.untouched.length ? <p className="muted small" style={{ margin: 0 }}>{preview.diff.untouched.length} ander(e) product(en) in je mandje blijven onaangeroerd.</p> : null}
+                  {preview.diff.untouched.length ? <Notice tone="info" title="Andere producten tellen ook mee bij afrekenen">Je voedingsbudget geldt voor de geplande verpakkingen. Eigen extra producten, bezorgkosten en statiegeld kunnen het totale mandje duurder maken.</Notice> : null}
                   {preview.diff.operations.some((operation) => operation.action === 'remove') ? <Notice tone="warn" title="Er wordt iets verwijderd">Alleen producten die de app eerder voor dit plan toevoegde. Jouw eigen producten blijven staan.</Notice> : null}
-                  <button type="button" className="p73-btn primary block" disabled={busy != null || !preview.diff.operations.length} onClick={() => void shopping.sync()}>{busy === 'sync' ? <Spinner /> : <PackageCheck size={16} />}Vul mijn Picnic-winkelmandje</button>
+                  <button type="button" className="p73-btn primary block" disabled={busy != null || !shopping.canSync || !preview.diff.operations.length} onClick={() => void shopping.sync()}>{busy === 'sync' ? <Spinner /> : <PackageCheck size={16} />}Vul mijn Picnic-winkelmandje</button>
                 </div>
               )}
               {syncResult ? (
@@ -324,7 +329,7 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
                 <li>Je ziet precies wat er in je mandje verandert; niets gaat er dubbel in.</li>
                 <li>Je kiest een bezorgmoment en keurt de bestelling zelf goed.</li>
               </ol>
-              <div className="p73-row" style={{ marginTop: 8 }}><PiggyBank size={16} color="var(--muted)" /><span className="muted small">Budget: {data.planningPreferences.weeklyGroceryBudgetEur ? `${euro(data.planningPreferences.weeklyGroceryBudgetEur * 100)} per week` : 'geen'}</span></div>
+              <div className="p73-row" style={{ marginTop: 8 }}><PiggyBank size={16} color="var(--muted)" /><span className="muted small">Budget hele verpakkingen: {data.planningPreferences.groceryBudgetEur !== null ? `${euro(data.planningPreferences.groceryBudgetEur * 100)} per ${data.planningPreferences.budgetPeriodDays} dagen` : 'geen'}</span></div>
             </article>
           ) : null}
         </aside>

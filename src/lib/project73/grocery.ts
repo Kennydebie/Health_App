@@ -87,6 +87,7 @@ export function conflictingAllergens(details: Pick<ProductDetails, 'allergensCon
 export function isAcceptableProduct(ingredient: Ingredient, product: Pick<ProductCandidate, 'name' | 'brand'>) {
   const name = `${product.name}`;
   if (ingredient.rejectAny?.some((term) => termMatches(name, term))) return false;
+  if (ingredient.requiredMatchAll?.some((term) => !termMatches(name, term))) return false;
   if (ingredient.matchAny?.length && !ingredient.matchAny.some((term) => termMatches(name, term))) return false;
   return true;
 }
@@ -180,6 +181,7 @@ export interface ShoppingItemInput {
 
 export function buildShoppingItem({ requirement, ingredient, candidates, staplesAtHome, mode, details }: ShoppingItemInput): ShoppingItem {
   const base: ShoppingItem = {
+    category: requirement.category ?? 'food',
     ingredientId: requirement.ingredientId,
     name: requirement.name,
     unit: requirement.unit,
@@ -238,6 +240,8 @@ export function shoppingTotals(items: ShoppingItem[]): ShoppingTotals {
     packageCount: active.reduce((sum, item) => sum + item.lines.reduce((lineSum, line) => lineSum + line.count, 0), 0),
     unavailableCount: items.filter((item) => item.status === 'unavailable').length,
     noMatchCount: items.filter((item) => item.status === 'no_match' || item.status === 'search_failed').length,
+    foodDrinkCostCents: active.filter((item) => item.category !== 'household').reduce((sum, item) => sum + item.costCents, 0),
+    householdCostCents: active.filter((item) => item.category === 'household').reduce((sum, item) => sum + item.costCents, 0),
   };
 }
 

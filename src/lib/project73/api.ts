@@ -95,7 +95,7 @@ export const api = {
   testConnection: () => request<{ ok: boolean; source: string; cartItems: number }>('POST', '/api/picnic/test', {}),
   disconnect: () => request<{ status: string }>('POST', '/api/picnic/disconnect', {}),
   setCheckoutEnabled: (checkoutEnabled: boolean) => request<{ checkoutEnabled: boolean; serverEnabled: boolean }>('POST', '/api/picnic/checkout-settings', { checkoutEnabled }),
-  prepareShopping: (input: { mealPlanId: string; requirements: IngredientRequirement[]; mode: 'balanced' | 'cheapest'; staplesAtHome: boolean; allergens: Allergen[]; budgetCents: number | null; demo: boolean }) =>
+  prepareShopping: (input: { mealPlanId: string; sourceFingerprint: string; fromDate: string; requirements: IngredientRequirement[]; mode: 'balanced' | 'cheapest'; staplesAtHome: boolean; allergens: Allergen[]; budgetCents: number | null; demo: boolean }) =>
     request<{ plan: ShoppingPlan }>('POST', '/api/shopping/prepare', input),
   latestShoppingPlan: () => request<{ plan: ShoppingPlan | null }>('GET', '/api/shopping/latest'),
   updateShoppingItem: (planId: string, change: { action: 'select'; ingredientId: string; productId: string; count: number } | { action: 'remove' | 'restore'; ingredientId: string }) =>

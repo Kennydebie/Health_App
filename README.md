@@ -1,8 +1,8 @@
-# Project 73
+# Project 75
 
-**AI-voedingscoach en automatische Picnic-boodschappen.** Vertel de app je doel; hij rekent je dagdoelen uit, maakt een praktisch maaltijdplan, zoekt de producten bij Picnic en zet je mandje klaar. Jij controleert en keurt goed.
+**Persoonlijke Food Planner en Picnic-boodschappen.** De app berekent je dagdoelen, onderzoekt recepten en bereidt een gevarieerd driedaags menu en mandje voor. Alleen je definitieve bezorgmoment, bestelling en betaling vragen jouw keuze.
 
-Project 73 is the upgrade of the existing *Project 75* app in this repository. The goal moved from 75 kg to 73 kg (75 kg is kept as a milestone), the interface is Dutch, and meal planning, grocery optimisation and a Picnic integration were added. All existing data and features (workout logger, adaptive training planner, FitDays import, progress photos, backups) are preserved.
+The December Food Planner extends the existing app: explicit baseline 88 kg → goal 75 kg, sedentary activity, €60 food/drinks per three calendar days and household costs separately. It adds meal memory, recipe research, relevant inventory questions, freezer portions, feedback and persistent cart preparation. Existing workouts, FitDays, photos, logs and account history are preserved. [Architecture, scheduling setup and limitations](docs/food-planner.md).
 
 ## What it does
 
@@ -37,6 +37,12 @@ pnpm dev            # http://127.0.0.1:5173
 To use your real Picnic account locally, copy `.env.example` to `.dev.vars`, set `PICNIC_MODE=live` and a `PICNIC_TOKEN_ENCRYPTION_KEY` (`openssl rand -base64 32`), restart `pnpm dev`, and connect in *Instellingen → Picnic*.
 
 ## Quality checks
+
+### Personal nutrition schedule
+
+The profile calculator now uses a conservative starting deficit, an editable weekly weigh-in day, full-package grocery budgets (default €60/3 days), seven-day recipe variety, daily nutrition quality checks, and reviewed trend calibration. Future unlocked portions follow changed targets. Grocery lists are invalidated when their source meals, quantities, pantry or preferences change; the Worker independently checks the stored account and blocks incomplete, stale or over-budget cart updates.
+
+The expanded recipe catalogue includes affordable plant-forward dishes and small optional treats within the calorie target. Indicative planning prices are labelled separately from Picnic product prices. See [the evidence and product rules](docs/nutrition-planning.md) for assumptions, limits and sources. Existing account history and the configured Picnic connection are preserved.
 
 ```bash
 pnpm build          # type-checks client, Worker and shared code, then builds

@@ -11,6 +11,12 @@ import { resetMockState, seedMockCart } from './picnicMock';
 import { handleProject73, type Project73Deps, type Project73Env } from './routes';
 import { resetSchemaCache } from './store';
 import { createSqliteD1 } from './testing/sqliteD1';
+import { readUserData, writeUserData } from '../dataStore';
+import { shoppingFingerprint } from '../../src/lib/project73/shoppingFingerprint';
+import type { AppData } from '../../src/types/models';
+import type { IngredientRequirement } from '../../src/types/shopping';
+
+const fixtures = new Map<string, AppData>();
 
 const ORIGIN = 'https://project73.example';
 const USER = 'user-test-1';
@@ -21,6 +27,23 @@ function request(method: string, path: string, body?: unknown, headers: Record<s
 }
 
 async function call(env: Project73Env, method: string, path: string, body?: unknown, deps: Project73Deps = {}, user: string | null = USER) {
+  // Persist the menu through the same account repository contract used by the browser.
+  if (path === '/api/shopping/prepare' && body && env.DB && user) {
+    const input = body as Record<string, unknown>;
+    if (Array.isArray(input.requirements) && !input.sourceFingerprint) {
+      const mealPlanId = String(input.mealPlanId);
+      const data = structuredClone(fixtures.get(mealPlanId) ?? createInitialData());
+      if (!fixtures.has(mealPlanId)) {
+        data.customRecipes = [{ id: 'custom_test', name: 'Testmaaltijd', slots: ['dinner'], method: 'no_cook', prepMinutes: 1, totalMinutes: 1, batchFriendly: false, tags: [], source: 'custom', steps: ['Bereiden.'], ingredients: (input.requirements as IngredientRequirement[]).map((item) => ({ ingredientId: item.ingredientId, amount: item.amount })) }];
+        data.mealPlans = [{ id: mealPlanId, startDate: '2026-11-02', days: 3, createdAt: '2026-11-02T07:00:00Z', updatedAt: '2026-11-02T07:00:00Z', generator: 'deterministic', seed: 1, targets: { kcal: 1800, protein: 140 }, status: 'active', meals: [{ id: 'custom_test_meal', date: '2026-11-02', slot: 'dinner', order: 2, recipeId: 'custom_test', servings: 1, locked: false, status: 'planned', updatedAt: '2026-11-02T07:00:00Z' }] }];
+      }
+      data.planningPreferences.allergens = (input.allergens ?? []) as AppData['planningPreferences']['allergens'];
+      const snapshot = await readUserData(env.DB, user);
+      await writeUserData(env.DB, user, data, snapshot.revision, crypto.randomUUID());
+      const source = data.mealPlans.find((plan) => plan.id === mealPlanId)!;
+      body = { ...input, fromDate: '2026-11-02', sourceFingerprint: shoppingFingerprint(data, source, '2026-11-02') };
+    }
+  }
   const response = await handleProject73(request(method, path, body), env, user, deps);
   if (!response) throw new Error(`No route for ${path}`);
   return { status: response.status, body: await response.json() as Record<string, unknown> };
@@ -29,6 +52,7 @@ async function call(env: Project73Env, method: string, path: string, body?: unkn
 function requirementsForThreeDays() {
   const data = createPlan('2026-11-02', 3, '2026-11-02', 42)(createInitialData());
   const plan = activePlan(data)!;
+  fixtures.set(plan.id, data);
   return { mealPlanId: plan.id, requirements: consolidateRequirements(plan, recipeMapFor(data), getIngredient, [], { fromDate: '2026-11-02', staplesAtHome: true }) };
 }
 
@@ -88,6 +112,7 @@ function fakePicnic() {
 }
 
 beforeEach(() => {
+  fixtures.clear();
   resetRateLimits();
   resetMockState();
   resetSchemaCache();
@@ -122,7 +147,8 @@ describe('Project 73 API — demo mode end to end', () => {
   it('syncs the cart once, leaves unrelated items alone and replays repeated presses', async () => {
     const env = { DB: createSqliteD1(), PICNIC_MODE: 'mock' };
     seedMockCart(USER, 'demo_015', 3);
-    const { mealPlanId, requirements } = requirementsForThreeDays();
+    const mealPlanId = 'demo_cart';
+    const requirements = [{ ingredientId: 'kipfilet', name: 'Kipfilet', unit: 'g', amount: 450, pantryAmount: 0, netAmount: 450, staple: false, meals: [] }];
     const plan = (await call(env, 'POST', '/api/shopping/prepare', { mealPlanId, requirements, staplesAtHome: true })).body.plan as ShoppingPlan;
     const preview = await call(env, 'POST', '/api/picnic/cart/preview', { shoppingPlanId: plan.id });
     expect(preview.status).toBe(200);
@@ -193,11 +219,11 @@ describe('Project 73 API — live Picnic flow with a mocked Picnic', () => {
     expect(chicken.lines).toEqual([expect.objectContaining({ count: 1, product: expect.objectContaining({ productId: 's1001' }) })]);
     const skyr = plan.items.find((item) => item.ingredientId === 'skyr')!;
     expect(skyr.lines[0].product.productId).toBe('s2002');
-    const withAllergy = (await call(env, 'POST', '/api/shopping/prepare', { mealPlanId: 'plan_1', requirements, staplesAtHome: true, allergens: ['melk'] }, picnic.deps)).body.plan as ShoppingPlan;
-    expect(withAllergy.items.find((item) => item.ingredientId === 'skyr')!.lines).toEqual([]);
     const update = await call(env, 'PATCH', `/api/shopping/plans/${plan.id}`, { action: 'select', ingredientId: 'skyr', productId: 's2001', count: 1 }, picnic.deps);
     expect((update.body.plan as ShoppingPlan).version).toBe(2);
     expect((await call(env, 'PATCH', `/api/shopping/plans/${plan.id}`, { action: 'select', ingredientId: 'skyr', productId: 'invented', count: 1 }, picnic.deps)).body.code).toBe('unknown_product');
+    const withAllergy = await call(env, 'POST', '/api/shopping/prepare', { mealPlanId: 'plan_1', requirements, staplesAtHome: true, allergens: ['melk'] }, picnic.deps);
+    expect(withAllergy.body.code).toBe('plan_restriction_conflict');
   });
 
   it('keeps unrelated cart items, is idempotent, and requires explicit, flag-gated checkout', async () => {
@@ -259,5 +285,36 @@ describe('Project 73 API — live Picnic flow with a mocked Picnic', () => {
     expect((await call(env, 'POST', '/api/picnic/disconnect', {}, picnic.deps)).body.status).toBe('disconnected');
     expect(picnic.authCalls.logout).toBe(1);
     expect(db.raw.prepare('SELECT COUNT(*) AS n FROM project73_integrations').get()).toEqual({ n: 0 });
+  });
+
+  it('enforces the stored full-package budget even when the client claims a larger budget', async () => {
+    const { env, picnic } = await connected();
+    const requirements = [{ ingredientId: 'kipfilet', name: 'Kipfilet', unit: 'g', amount: 450, pantryAmount: 0, netAmount: 450, staple: false, meals: [] }];
+    await call(env, 'POST', '/api/shopping/prepare', { mealPlanId: 'budget_test', requirements, staplesAtHome: true }, picnic.deps);
+    const snapshot = await readUserData(env.DB!, USER);
+    const data = snapshot.data!;
+    data.planningPreferences.groceryBudgetEur = 1;
+    await writeUserData(env.DB!, USER, data, snapshot.revision, 'set-budget');
+    const source = activePlan(data)!;
+    const result = await call(env, 'POST', '/api/shopping/prepare', { mealPlanId: source.id, sourceFingerprint: shoppingFingerprint(data, source, '2026-11-02'), fromDate: '2026-11-02', requirements, budgetCents: 999999, staplesAtHome: true }, picnic.deps);
+    const plan = result.body.plan as ShoppingPlan;
+    expect(plan.budgetCents).toBe(100);
+    expect(plan.totals.costCents).toBe(699);
+    expect((await call(env, 'POST', '/api/picnic/cart/preview', { shoppingPlanId: plan.id }, picnic.deps)).body.code).toBe('budget_exceeded');
+    expect((await call(env, 'POST', '/api/picnic/cart/sync', { shoppingPlanId: plan.id, expectedVersion: 1, idempotencyKey: 'a'.repeat(32) }, picnic.deps)).body.code).toBe('budget_exceeded');
+    expect(picnic.calls.add).toBe(0);
+  });
+
+  it('rejects a formerly valid grocery list after the account goal or portion changes', async () => {
+    const { env, picnic } = await connected();
+    const requirements = [{ ingredientId: 'kipfilet', name: 'Kipfilet', unit: 'g', amount: 450, pantryAmount: 0, netAmount: 450, staple: false, meals: [] }];
+    const plan = (await call(env, 'POST', '/api/shopping/prepare', { mealPlanId: 'stale_test', requirements, staplesAtHome: true }, picnic.deps)).body.plan as ShoppingPlan;
+    const snapshot = await readUserData(env.DB!, USER);
+    const data = snapshot.data!;
+    data.mealPlans[0].meals[0].servings = 1.5;
+    await writeUserData(env.DB!, USER, data, snapshot.revision, 'change-portions');
+    expect((await call(env, 'POST', '/api/picnic/cart/preview', { shoppingPlanId: plan.id }, picnic.deps)).body.code).toBe('plan_stale');
+    expect((await call(env, 'POST', '/api/picnic/cart/sync', { shoppingPlanId: plan.id, expectedVersion: 1, idempotencyKey: 'b'.repeat(32) }, picnic.deps)).body.code).toBe('plan_stale');
+    expect(picnic.calls.add).toBe(0);
   });
 });

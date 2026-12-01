@@ -4,6 +4,7 @@ const allergen = z.enum(['gluten', 'lactose', 'melk', 'ei', 'vis', 'schaaldieren
 const id = z.string().min(1).max(120).regex(/^[A-Za-z0-9_:.-]+$/);
 
 export const requirementSchema = z.object({
+  category: z.enum(['food', 'drink', 'household']).optional(),
   ingredientId: id,
   name: z.string().min(1).max(80),
   unit: z.enum(['g', 'ml', 'piece']),
@@ -16,6 +17,8 @@ export const requirementSchema = z.object({
 
 export const prepareShoppingSchema = z.object({
   mealPlanId: id,
+  sourceFingerprint: z.string().regex(/^shopping-v1-[a-f0-9]{16}$/),
+  fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   requirements: z.array(requirementSchema).min(1).max(80),
   mode: z.enum(['balanced', 'cheapest']).default('balanced'),
   staplesAtHome: z.boolean(),

@@ -5,6 +5,8 @@ import { lookupExternalBarcode, searchExternalFoods } from './foodProviders';
 import { PROJECT75_PROGRESS_PHOTOS_SCHEMA, PROJECT75_USER_DATA_SCHEMA } from '../db/schema';
 import { deleteProject73Data, handleProject73, type Project73Env } from './project73/routes';
 import { aiProvider, handleAssistant, type AssistantEnv } from './project73/assistant';
+import { handleFoodPlanner } from './foodPlanner/service';
+import { handlePlannerMcp } from './foodPlanner/mcp';
 
 interface R2ObjectBody { body: ReadableStream<Uint8Array> }
 interface R2Bucket {
@@ -410,6 +412,9 @@ async function deleteAccountData(request: Request, env: Env) {
 export default {
   async fetch(request: Request, env: Env) {
     const url = new URL(request.url);
+    if (url.pathname === '/mcp' && request.method === 'POST') return handlePlannerMcp(request, env);
+    const foodPlanner = await handleFoodPlanner(request, env, authenticatedUserId(request));
+    if (foodPlanner) return foodPlanner;
     if (url.pathname === '/api/data' && request.method === 'GET') return getUserData(request, env);
     if (url.pathname === '/api/data' && request.method === 'PUT') return putUserData(request, env);
     if (url.pathname.startsWith('/api/data')) return json({ code: 'not_found' }, 404);

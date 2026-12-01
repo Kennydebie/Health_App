@@ -126,8 +126,8 @@ export function hasMeaningfulData(data: AppData) {
 
 function stableString(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableString).join(',')}]`;
-  if (isRecord(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableString(value[key])}`).join(',')}}`;
-  return JSON.stringify(value) ?? 'undefined';
+  if (isRecord(value)) return `{${Object.keys(value).filter((key) => value[key] !== undefined).sort().map((key) => `${JSON.stringify(key)}:${stableString(value[key])}`).join(',')}}`;
+  return JSON.stringify(value) ?? 'null';
 }
 
 export function appDataFingerprint(data: AppData) {
@@ -223,6 +223,18 @@ export function mergeAppData(remoteInput: AppData, localInput: AppData): MergeRe
     customRecipes: merge(remote.customRecipes ?? [], local.customRecipes ?? [], (item) => item.id),
     pantry: mergeByUpdatedAt(remote.pantry ?? [], local.pantry ?? []),
     favoriteRecipeIds: [...new Set([...(remote.favoriteRecipeIds ?? []), ...(local.favoriteRecipeIds ?? [])])],
+    foodPlanner: {
+      ...remote.foodPlanner,
+      ...local.foodPlanner,
+      settings: remote.foodPlanner.settings.updatedAt > local.foodPlanner.settings.updatedAt ? remote.foodPlanner.settings : local.foodPlanner.settings,
+      taste: remote.foodPlanner.taste.updatedAt > local.foodPlanner.taste.updatedAt ? remote.foodPlanner.taste : local.foodPlanner.taste,
+      inventory: mergeByUpdatedAt(remote.foodPlanner.inventory, local.foodPlanner.inventory),
+      inventoryEvents: merge(remote.foodPlanner.inventoryEvents, local.foodPlanner.inventoryEvents, (item) => item.id),
+      freezer: mergeByUpdatedAt(remote.foodPlanner.freezer, local.foodPlanner.freezer),
+      history: mergeByUpdatedAt(remote.foodPlanner.history, local.foodPlanner.history),
+      feedback: mergeByUpdatedAt(remote.foodPlanner.feedback, local.foodPlanner.feedback),
+      cycles: mergeByUpdatedAt(remote.foodPlanner.cycles, local.foodPlanner.cycles),
+    },
   };
   return { data, duplicates, conflicts };
 }

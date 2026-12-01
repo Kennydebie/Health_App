@@ -2,6 +2,30 @@ import type { Ingredient } from '../../types/project73';
 
 const img = (id: string) => `https://images.unsplash.com/${id}?auto=format&fit=crop&w=320&q=82`;
 
+const zero = { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 };
+const plannerExtras: Ingredient[] = [
+  ['drink-coke-zero', 'Coca-Cola Zero (fles)', 'coca cola zero', 'coca-cola', 'zero'],
+  ['drink-sparkling', 'Bruiswater met smaak, zonder suiker', 'bruiswater citroen zonder suiker', 'bruis', 'citroen'],
+  ['drink-iced-tea-zero', 'IJsthee zonder suiker', 'ice tea zero', 'tea', 'zero'],
+  ['drink-flavoured-water', 'Water met smaak zonder suiker', 'water smaak zonder suiker', 'water', 'smaak'],
+  ['drink-tonic-zero', 'Tonic zero', 'tonic zero', 'tonic', 'zero'],
+].map(([id, name, query, brand, qualifier]) => ({ id, name, category: 'overig', purchaseCategory: 'drink', unit: 'piece', gramsPerPiece: id === 'drink-coke-zero' ? 1500 : 1000, per100: zero, nutritionSource: 'reference_estimate', allergens: [], diet: ['vegetarisch', 'veganistisch'], roundTo: 1, shelfLifeDays: 14, searchTerms: [query], matchAny: [brand], rejectAny: ['regular', 'original taste', 'met suiker', '6 x', '12 x', '24 x', ...(id === 'drink-coke-zero' ? ['light', 'cherry'] : [])], requiredMatchAll: [brand, qualifier] } as Ingredient));
+const householdExtras: Ingredient[] = [
+  ['household-toilet-paper', 'Toiletpapier', 'toiletpapier', 30],
+  ['household-detergent', 'Wasmiddel', 'wasmiddel', 45],
+  ['household-fabric-softener', 'Wasverzachter', 'wasverzachter', 45],
+  ['household-dishwasher', 'Vaatwastabletten', 'vaatwastabletten', 40],
+  ['household-dish-soap', 'Afwasmiddel', 'afwasmiddel', 45],
+  ['household-hand-soap', 'Handzeep', 'handzeep', 45],
+  ['household-toothpaste', 'Tandpasta', 'tandpasta', 45],
+  ['household-shampoo', 'Shampoo', 'shampoo', 60],
+  ['household-shower-gel', 'Douchegel', 'douchegel', 45],
+  ['household-bin-bags', 'Vuilniszakken', 'vuilniszakken', 30],
+  ['household-kitchen-roll', 'Keukenpapier', 'keukenpapier', 30],
+  ['household-cleaner', 'Allesreiniger', 'allesreiniger', 60],
+].map(([id, name, query, days]) => ({ id, name, category: 'overig', purchaseCategory: 'household', unit: 'piece', gramsPerPiece: 1, per100: zero, nutritionSource: 'reference_estimate', allergens: [], diet: [], roundTo: 1, shelfLifeDays: days, searchTerms: [query], matchAny: [query], rejectAny: [] } as Ingredient));
+const spiceExtras: Ingredient[] = ['zout', 'peper', 'paprikapoeder', 'knoflookpoeder', 'uienpoeder', 'oregano', 'basilicum', 'tijm', 'rozemarijn', 'dragon', 'komijn', 'chilipoeder', 'kerrie', 'gerookt_paprikapoeder', 'harissa', 'bloem'].map((id) => ({ id, name: id.replaceAll('_', ' '), category: 'kruiden_olie', unit: 'g', per100: id === 'bloem' ? { kcal: 350, protein: 10, carbs: 70, fat: 1, fiber: 3 } : id === 'harissa' ? { kcal: 90, protein: 2, carbs: 10, fat: 4, fiber: 3 } : zero, nutritionSource: 'reference_estimate', allergens: id === 'bloem' ? ['gluten'] : [], diet: ['vegetarisch', 'veganistisch'], staple: true, roundTo: 1, shelfLifeDays: 365, searchTerms: [id.replaceAll('_', ' ')], matchAny: [id.replaceAll('_', ' ')], rejectAny: ['chips', 'kaas', 'brood', 'boter'] }));
+
 /**
  * Reference nutrition per 100 g (or 100 ml) of the raw/dry product, EU labelling (carbohydrates
  * exclude fibre). Values are rounded reference estimates in line with the Dutch NEVO table and
@@ -9,6 +33,18 @@ const img = (id: string) => `https://images.unsplash.com/${id}?auto=format&fit=c
  * the matched Picnic product when one is available.
  */
 export const ingredients: Ingredient[] = [
+  ...plannerExtras, ...householdExtras, ...spiceExtras,
+  { id: 'citroen', name: 'Citroen', category: 'fruit', unit: 'piece', gramsPerPiece: 90, per100: { kcal: 29, protein: 1, carbs: 3, fat: 0.3, fiber: 2.8 }, nutritionSource: 'reference_estimate', allergens: [], diet: ['vegetarisch', 'veganistisch'], roundTo: 0.25, shelfLifeDays: 14, searchTerms: ['citroen'], matchAny: ['citroen'], rejectAny: ['sap', 'cake', 'limonade', 'rasp'] },
+  { id: 'steak', name: 'Biefstuk', category: 'vlees_vis', unit: 'g', per100: { kcal: 120, protein: 23, carbs: 0, fat: 3, fiber: 0 }, nutritionSource: 'reference_estimate', allergens: [], diet: ['vlees', 'rund'], roundTo: 5, shelfLifeDays: 2, searchTerms: ['biefstuk'], matchAny: ['biefstuk', 'steak'], rejectAny: ['burger', 'saus', 'reepjes', 'gemarineerd'], },
+  { id: 'tofu', name: 'Tofu naturel', category: 'houdbaar', unit: 'g', per100: { kcal: 115, protein: 12, carbs: 1, fat: 7, fiber: 1 }, nutritionSource: 'reference_estimate', allergens: ['soja'], diet: ['vegetarisch', 'veganistisch'], roundTo: 25, shelfLifeDays: 3, searchTerms: ['tofu naturel'], matchAny: ['tofu'], rejectAny: ['gerookt', 'gemarineerd', 'gekruid', 'saus', 'roerbakreepjes'] },
+  { id: 'kikkererwten', name: 'Kikkererwten (uitgelekt)', category: 'houdbaar', unit: 'g', packageYield: 0.6, per100: { kcal: 120, protein: 7, carbs: 15, fat: 2.2, fiber: 6 }, nutritionSource: 'reference_estimate', allergens: [], diet: ['vegetarisch', 'veganistisch'], roundTo: 25, shelfLifeDays: 3, searchTerms: ['kikkererwten blik'], matchAny: ['kikkererwten'], rejectAny: ['hummus', 'meel', 'chips', 'geroosterd', 'gedroogd', 'salade'] },
+  { id: 'linzen', name: 'Linzen (uitgelekt)', category: 'houdbaar', unit: 'g', packageYield: 0.65, per100: { kcal: 100, protein: 7, carbs: 13, fat: 0.5, fiber: 6 }, nutritionSource: 'reference_estimate', allergens: [], diet: ['vegetarisch', 'veganistisch'], roundTo: 25, shelfLifeDays: 3, searchTerms: ['linzen blik'], matchAny: ['linzen'], rejectAny: ['soep', 'chips', 'pasta', 'gedroogd', 'salade'] },
+  { id: 'ongezouten_noten', name: 'Ongezouten gemengde noten', category: 'houdbaar', unit: 'g', per100: { kcal: 620, protein: 20, carbs: 12, fat: 55, fiber: 8 }, nutritionSource: 'reference_estimate', allergens: ['noten'], diet: ['vegetarisch', 'veganistisch'], roundTo: 5, shelfLifeDays: 90, searchTerms: ['ongezouten noten'], matchAny: ['ongezouten', 'notenmengeling', 'notenmix'], rejectAny: ['gezouten', 'borrel', 'chocolade', 'honing', 'suiker', 'rozijnen'] },
+  { id: 'pindakaas', name: '100% pindakaas zonder zout', category: 'smeersels', unit: 'g', per100: { kcal: 615, protein: 28, carbs: 12, fat: 52, fiber: 7 }, nutritionSource: 'reference_estimate', allergens: ['pinda'], diet: ['vegetarisch', 'veganistisch'], roundTo: 5, shelfLifeDays: 90, searchTerms: ['100% pindakaas'], matchAny: ['100%'], rejectAny: ['suiker', 'chocolade', 'reep', 'koek', 'pasta met'] },
+  { id: 'pure_chocolade', name: 'Pure chocolade (minstens 70%)', category: 'overig', unit: 'g', per100: { kcal: 580, protein: 8, carbs: 34, fat: 44, fiber: 10 }, nutritionSource: 'reference_estimate', allergens: ['melk', 'noten', 'soja'], diet: ['vegetarisch'], roundTo: 5, shelfLifeDays: 180, searchTerms: ['pure chocolade 70%'], matchAny: ['70%', '72%', '75%', '80%', '85%'], rejectAny: ['reep met', 'gevuld', 'koek', 'pasta', 'hagelslag', 'melkchocolade'] },
+  { id: 'peer', name: 'Peer', category: 'fruit', unit: 'piece', gramsPerPiece: 150, per100: { kcal: 55, protein: 0.4, carbs: 12, fat: 0.2, fiber: 3 }, nutritionSource: 'reference_estimate', isFruitOrVegetable: true, allergens: [], diet: ['vegetarisch', 'veganistisch'], roundTo: 1, shelfLifeDays: 7, searchTerms: ['peren'], matchAny: ['peer', 'peren', 'conference'], rejectAny: ['sap', 'stoof', 'siroop', 'moes', 'gedroogd', 'taart'] },
+  { id: 'wortel', name: 'Wortelen', category: 'groente', unit: 'g', per100: { kcal: 33, protein: 0.7, carbs: 5.8, fat: 0.2, fiber: 2.9 }, nutritionSource: 'reference_estimate', isFruitOrVegetable: true, allergens: [], diet: ['vegetarisch', 'veganistisch'], roundTo: 25, shelfLifeDays: 14, searchTerms: ['wortelen'], matchAny: ['wortel', 'wortelen', 'winterpeen', 'waspeen'], rejectAny: ['sap', 'cake', 'soep', 'puree', 'taart'] },
+  { id: 'zilvervliesrijst', name: 'Zilvervliesrijst (droog)', category: 'houdbaar', unit: 'g', per100: { kcal: 350, protein: 7.5, carbs: 72, fat: 2.5, fiber: 3.5 }, nutritionSource: 'reference_estimate', allergens: [], diet: ['vegetarisch', 'veganistisch'], roundTo: 5, shelfLifeDays: 365, searchTerms: ['zilvervliesrijst'], matchAny: ['zilvervliesrijst', 'volkoren rijst', 'bruine rijst'], rejectAny: ['wafel', 'mix', 'magnetron', 'pap', 'drink', 'salade'] },
   { id: 'kipfilet', name: 'Kipfilet', category: 'vlees_vis', unit: 'g', per100: { kcal: 107, protein: 23.6, carbs: 0, fat: 1.4, fiber: 0 }, nutritionSource: 'reference_estimate', allergens: [], diet: ['vlees', 'gevogelte'], roundTo: 5, shelfLifeDays: 3, searchTerms: ['kipfilet'], matchAny: ['kipfilet', 'kippenfilet', 'kipfiletblokjes', 'kipfiletreepjes'], rejectAny: ['gekruid', 'gemarineerd', 'spies', 'gerookt', 'gerookte', 'gebraden', 'schnitzel', 'nugget', 'beleg', 'plakjes', 'salade', 'shoarma', 'tandoori', 'pesto'], image: img('photo-1532550907401-a500c9a57435') },
   { id: 'zalmfilet', name: 'Zalmfilet', category: 'vlees_vis', unit: 'g', per100: { kcal: 200, protein: 20, carbs: 0, fat: 13.5, fiber: 0 }, nutritionSource: 'reference_estimate', allergens: ['vis'], diet: ['vis'], roundTo: 5, shelfLifeDays: 2, searchTerms: ['zalmfilet'], matchAny: ['zalm', 'zalmfilet', 'zalmfilets', 'zalmmoten'], rejectAny: ['gerookt', 'gerookte', 'salade', 'spread', 'sushi', 'snippers', 'burger'], image: img('photo-1467003909585-2f8a72700288') },
   { id: 'rundergehakt', name: 'Mager rundergehakt', category: 'vlees_vis', unit: 'g', per100: { kcal: 145, protein: 20.5, carbs: 0, fat: 7, fiber: 0 }, nutritionSource: 'reference_estimate', allergens: [], diet: ['vlees', 'rund'], roundTo: 5, shelfLifeDays: 2, searchTerms: ['mager rundergehakt', 'rundergehakt'], matchAny: ['rundergehakt', 'rundgehakt', 'runder gehakt'], rejectAny: ['half-om-half', 'half om half', 'varken', 'gekruid', 'ballen', 'burger', 'slavink'], image: img('photo-1603048297172-c92544798d5a') },

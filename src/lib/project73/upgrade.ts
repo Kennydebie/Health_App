@@ -3,6 +3,7 @@ import type { Project73Data } from '../../types/project73';
 import { createProject73Defaults, DEFAULT_PLANNING_PREFERENCES } from './defaults';
 import { DEFAULT_METABOLIC_SETTINGS, recommendTargets } from './metabolism';
 import { dailyWeights } from './weightTrend';
+import { normalizeFoodPlanner } from '../foodPlanner/model';
 
 export const PROJECT73_DATA_VERSION = 13;
 export const PROJECT73_GOAL_KG = 73;
@@ -18,12 +19,13 @@ export function withProject73Fields(data: MaybeProject73): AppData {
     upgradeNotice: data.upgradeNotice ?? null,
     verifiedNutrition: data.verifiedNutrition && typeof data.verifiedNutrition === 'object' ? data.verifiedNutrition : {},
     metabolicSettings: { ...defaults.metabolicSettings, ...data.metabolicSettings, overrides: { ...DEFAULT_METABOLIC_SETTINGS.overrides, ...data.metabolicSettings?.overrides }, version: 1 },
-    planningPreferences: { ...DEFAULT_PLANNING_PREFERENCES, ...data.planningPreferences, version: 1 },
+    planningPreferences: { ...DEFAULT_PLANNING_PREFERENCES, ...data.planningPreferences, ...(!data.planningPreferences || !('repeatWindowDays' in data.planningPreferences) ? { allowLeftovers: false } : {}), version: 1 },
     mealPlans: Array.isArray(data.mealPlans) ? data.mealPlans : [],
     customRecipes: Array.isArray(data.customRecipes) ? data.customRecipes : [],
     favoriteRecipeIds: Array.isArray(data.favoriteRecipeIds) ? data.favoriteRecipeIds : [],
     pantry: Array.isArray(data.pantry) ? data.pantry : [],
     shoppingStatus: data.shoppingStatus ?? null,
+    foodPlanner: normalizeFoodPlanner(data.foodPlanner),
   };
 }
 

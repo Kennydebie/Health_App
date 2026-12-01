@@ -26,14 +26,23 @@ test('Project 73 primary journey', async ({ page }) => {
 
   // Onboarding is prefilled with the agreed profile.
   const onboarding = page.getByRole('dialog');
-  await expect(onboarding.getByLabel('Huidig gewicht (kg)')).toHaveValue('85,5');
-  await expect(onboarding.getByLabel('Streefgewicht (kg)')).toHaveValue('73');
+  await expect(onboarding.getByLabel('Huidig gewicht (kg)')).toHaveValue('86');
+  await expect(onboarding.getByLabel('Streefgewicht (kg)')).toHaveValue('75');
   await onboarding.getByRole('button', { name: 'Verder' }).click();
-  await expect(onboarding).toContainText('1.800 kcal');
-  await expect(onboarding).toContainText('140 g');
+  await expect(onboarding).toContainText('1.850 kcal');
+  await expect(onboarding).toContainText('145 g');
   await onboarding.getByRole('button', { name: 'Verder' }).click();
   await onboarding.getByRole('button', { name: 'Start Project 73' }).click();
   await expect(page.getByRole('heading', { name: /Goedemorgen/ })).toBeVisible();
+
+  // The cart journey uses a larger explicit fixture budget; the strict €60 package gate
+  // is exercised in Worker tests, independently of changing demonstration prices.
+  await page.getByRole('button', { name: 'Instellingen', exact: true }).first().click();
+  await page.getByRole('tab', { name: 'Voeding & voorkeuren' }).click();
+  const budgetField = page.getByRole('textbox', { name: /Boodschappenbudget per 3 dagen/ });
+  await budgetField.fill('120');
+  await budgetField.press('Tab');
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).first().click();
 
   // Action 1: "Plan mijn maaltijden" creates three days that respect the targets.
   await page.getByRole('button', { name: 'Plan mijn maaltijden' }).first().click();
@@ -41,7 +50,7 @@ test('Project 73 primary journey', async ({ page }) => {
   await expect(dayTabs).toHaveCount(3);
   for (const tab of await dayTabs.all()) {
     const kcal = parseNumber((await tab.locator('small').innerText()).split('·')[1]);
-    expect(Math.abs(kcal - 1800)).toBeLessThan(1800 * 0.07);
+    expect(Math.abs(kcal - 1850)).toBeLessThan(1850 * 0.05);
   }
   await expect(page.locator('.meal-card').first()).toBeVisible();
 
@@ -82,11 +91,11 @@ test('Project 73 primary journey', async ({ page }) => {
 
   // Action 6: eat today's meals (planned and actual stay separate), then weigh a week later.
   await page.getByRole('button', { name: 'Dashboard' }).first().click();
-  await expect(page.getByText('0 / 1.800 kcal')).toBeVisible();
+  await expect(page.getByText('0 / 1.850 kcal')).toBeVisible();
   const eatButtons = page.locator('.meal-row').getByRole('button', { name: 'Gegeten' });
   const count = await eatButtons.count();
   for (let index = 0; index < count; index += 1) await eatButtons.first().click();
-  await expect(page.getByText('0 / 1.800 kcal')).toHaveCount(0);
+  await expect(page.getByText('0 / 1.850 kcal')).toHaveCount(0);
 
   await page.clock.setFixedTime(WEEK_LATER);
   await page.reload();

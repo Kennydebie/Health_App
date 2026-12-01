@@ -6,8 +6,9 @@ import type { AppController } from '../../state/useAppData';
 import type { ShoppingController } from '../../state/useShopping';
 import type { Page } from '../../components/AppShell';
 import { toDateKey } from '../../lib/date';
-import { acceptSuggestedTargets, createPlan, dismissUpgradeNotice, recalculateTargets } from '../../lib/project73/actions';
-import { actualDayTotals, mealsOn, plannedDayTotals, plannedDaysAhead, progressAssessment, weightOverview } from '../../lib/project73/selectors';
+import { acceptSuggestedTargets, applyCalibration, createPlan, dismissUpgradeNotice } from '../../lib/project73/actions';
+import { weeklyCheckIn } from '../../lib/project73/checkIn';
+import { actualDayTotals, calibrationStatus, mealsOn, plannedDayTotals, plannedDaysAhead, progressAssessment, weightOverview } from '../../lib/project73/selectors';
 import { dayLabel, euro, kg, longDate, nlNumber, shortDate } from '../../lib/project73/format';
 import { MealRow } from './MealRow';
 import { Notice, Stat, TargetBar } from './ui';
@@ -30,7 +31,6 @@ export function QuickWeight({ controller, compact = false }: { controller: AppCo
       if (!valid) return;
       const today = toDateKey();
       controller.saveWeight(today, Math.round(numeric * 10) / 10);
-      controller.apply(recalculateTargets(today));
       setValue('');
       setSaved(true);
       window.setTimeout(() => setSaved(false), 2000);
@@ -40,6 +40,7 @@ export function QuickWeight({ controller, compact = false }: { controller: AppCo
         <input inputMode="decimal" placeholder="bijv. 84,9" value={value} onChange={(event) => setValue(event.target.value)} aria-label="Gewicht in kilogram" />
       </label>
       <button type="submit" className="p73-btn primary" disabled={!valid} style={{ alignSelf: 'end' }}>{saved ? <Check size={16} /> : <Scale size={16} />}{saved ? 'Opgeslagen' : 'Weeg'}</button>
+      <span className="sr-only" role="status">{saved ? 'Je weging is opgeslagen.' : ''}</span>
     </form>
   );
 }
@@ -49,6 +50,8 @@ export function DashboardPage({ controller, shopping, navigate, onStartWorkout }
   const today = toDateKey();
   const overview = useMemo(() => weightOverview(data, today), [data, today]);
   const assessment = useMemo(() => progressAssessment(data, today), [data, today]);
+  const checkIn = weeklyCheckIn(data, today);
+  const calibration = calibrationStatus(data, today);
   const meals = mealsOn(data, today);
   const planned = plannedDayTotals(data, today);
   const actual = actualDayTotals(data, today);
@@ -95,13 +98,23 @@ export function DashboardPage({ controller, shopping, navigate, onStartWorkout }
         </div>
       ) : null}
 
+      <article className={`p73-card p73-weekly-check${checkIn.due ? ' is-due' : ''}`}>
+        <div>
+          <p className="p73-kicker">Wekelijks even kijken</p>
+          <h2>{checkIn.completed ? 'Je weging staat erin' : checkIn.due ? 'Tijd voor je wekelijkse weging' : `Je weegdag: ${checkIn.weekdayLabel}`}</h2>
+          <p>{checkIn.completed ? `Volgende weging: ${longDate(checkIn.nextDate)}.` : `Weeg bij voorkeur ’s ochtends, na het toilet en vóór ontbijt. ${checkIn.due ? 'Vul je gewicht in om deze week bij te werken.' : `Volgende weging: ${longDate(checkIn.nextDate)}.`}`}</p>
+          {checkIn.lastDate ? <p className="muted">Laatst gewogen op {shortDate(checkIn.lastDate)}.</p> : null}
+          <button type="button" className="p73-btn ghost small" onClick={() => navigate('settings', 'profile')}>Weegdag wijzigen</button>
+        </div>
+        <QuickWeight controller={controller} />
+      </article>
+
       <article className="p73-card weight-hero">
         <div className="weight-hero__now">
           <p className="p73-kicker">Huidig gewicht</p>
           <div className="big">{progress.currentKg != null ? nlNumber(progress.currentKg, 1) : '—'}<small>kg</small></div>
           <p>{progress.latestRawKg != null && progress.currentKg != null && Math.abs(progress.latestRawKg - progress.currentKg) >= 0.1 ? `Laatste weging ${kg(progress.latestRawKg)} · trend ${kg(progress.currentKg)}` : progress.currentKg == null ? 'Weeg jezelf om je startpunt vast te leggen.' : 'Trendgewicht: dagelijkse schommelingen zijn uitgevlakt.'}</p>
           <span className={`pill ${statusTone}`} style={{ justifySelf: 'start' }}>{assessment.title}</span>
-          <QuickWeight controller={controller} compact />
         </div>
         <div className="weight-hero__side">
           <div className="journey" aria-label={`Voortgang ${nlNumber(progress.percent)} procent`}>
@@ -119,6 +132,13 @@ export function DashboardPage({ controller, shopping, navigate, onStartWorkout }
           </div>
           <p className="muted small" style={{ margin: 0 }}>{assessment.message}</p>
         </div>
+      </article>
+
+      <article className="p73-card p73-calibration">
+        <p className="p73-kicker">Je plan leren kennen</p><h2>{calibration.proposal ? 'Een kleine aanpassing om te bekijken' : `${calibration.completedWeeks} van ${calibration.requiredWeeks} meetweken`}</h2>
+        <p>{calibration.reason}</p>
+        {calibration.proposal ? <><p>{calibration.proposal.reason} Voorstel: {calibration.proposal.nextKcal} kcal per dag.</p><button type="button" className="p73-btn secondary" onClick={() => controller.apply(applyCalibration(today))}>Pas dit voorstel toe</button></> : null}
+        <p className="muted small">Geen automatische verlaging door één losse weging. Een voorstel verandert pas na jouw keuze je dagdoel en toekomstige porties.</p>
       </article>
 
       <div className="p73-grid">
@@ -155,7 +175,7 @@ export function DashboardPage({ controller, shopping, navigate, onStartWorkout }
           <article className="p73-card">
             <div className="p73-card-head"><div><h2>Boodschappen</h2><p>{daysAhead.length ? `${daysAhead.length} ${daysAhead.length === 1 ? 'dag' : 'dagen'} gepland, t/m ${dayLabel(daysAhead[daysAhead.length - 1], today).toLowerCase()} ${shortDate(daysAhead[daysAhead.length - 1])}.` : 'Nog geen dagen gepland.'}</p></div><CalendarDays size={20} color="var(--muted)" /></div>
             <div className="stat-row">
-              <Stat label="Geschatte kosten" value={shoppingSummary ? euro(shoppingSummary.totalCents) : '—'} hint={shoppingSummary ? (shoppingSummary.source === 'demo' ? 'demoprijzen' : `waarvan ${euro(shoppingSummary.consumedCostCents)} opgegeten`) : 'nog niet berekend'} />
+              <Stat label="Verpakkingen kopen" value={shoppingSummary ? euro(shoppingSummary.totalCents) : '—'} hint={shoppingSummary ? (shoppingSummary.source === 'demo' ? 'demoprijzen, geen actuele prijs' : `${euro(shoppingSummary.consumedCostCents)} aan ingrediënten gebruikt`) : 'na productkeuze berekend'} />
               <Stat label="Picnic" value={picnicLabel} hint={shoppingSummary?.cartSyncedAt ? `mandje bijgewerkt ${shortDate(shoppingSummary.cartSyncedAt.slice(0, 10))}` : undefined} />
             </div>
             {shoppingSummary?.order?.status === 'confirmed' ? <div style={{ marginTop: 12 }}><Notice tone="good" title="Bestelling bevestigd door Picnic" /></div> : null}

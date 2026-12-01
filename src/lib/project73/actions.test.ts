@@ -66,8 +66,8 @@ describe('Project 73 actions', () => {
     expect(data.profile.calorieTarget).toBe(1700);
     expect(data.profile.proteinTarget).toBe(150);
     data = acceptSuggestedTargets(today)(data);
-    expect(data.profile.calorieTarget).toBe(1800);
-    expect(data.nutritionTargetHistory.at(-1)?.caloriesKcal).toBe(1800);
+    expect(data.profile.calorieTarget).toBe(1850);
+    expect(data.nutritionTargetHistory.at(-1)?.caloriesKcal).toBe(1850);
   });
 
   it('keeps a pantry inventory', () => {

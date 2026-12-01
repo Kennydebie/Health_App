@@ -9,6 +9,10 @@ import { PicnicIntegrationError, type PicnicAdapter } from './picnicAdapter';
  * Decoy products (smoked chicken, flavoured skyr, …) exercise the matching filters.
  */
 const DEMO_PRODUCTS: Array<[ingredientId: string | null, name: string, unitQuantity: string, priceCents: number, unavailable?: boolean]> = [
+  ['steak', 'Biefstuk', '200 gram', 599], ['citroen', 'Citroenen', '3 stuks', 149],
+  ['dragon', 'Dragon', '15 gram', 149], ['komijn', 'Komijn', '40 gram', 149], ['paprikapoeder', 'Paprikapoeder', '40 gram', 129], ['oregano', 'Oregano', '15 gram', 129], ['chilipoeder', 'Chilipoeder', '40 gram', 129], ['harissa', 'Harissa', '70 gram', 179],
+  ['drink-coke-zero', 'Coca-Cola Zero', '1,5 liter', 249], ['drink-sparkling', 'Bruiswater citroen zonder suiker', '1 liter', 89], ['drink-iced-tea-zero', 'Ice tea zero', '1 liter', 119], ['drink-flavoured-water', 'Water met smaak zonder suiker', '1 liter', 99], ['drink-tonic-zero', 'Tonic zero', '1 liter', 109],
+  ['household-toilet-paper', 'Toiletpapier', '6 stuks', 399], ['household-detergent', 'Wasmiddel', '1 liter', 599],
   ['kipfilet', 'Kipfilet', '300 gram', 449], ['kipfilet', 'Kipfilet', '500 gram', 699], ['kipfilet', 'Kipfilet', '1 kg', 1249], [null, 'Gerookte kipfilet', '150 gram', 299],
   ['zalmfilet', 'Zalmfilet', '2 x 125 gram', 649], ['zalmfilet', 'Zalmfilet diepvries', '4 x 100 gram', 899], [null, 'Gerookte zalm', '100 gram', 349],
   ['rundergehakt', 'Mager rundergehakt', '300 gram', 429], ['rundergehakt', 'Mager rundergehakt', '500 gram', 649], [null, 'Half-om-half gehakt', '500 gram', 449],
@@ -50,6 +54,11 @@ const DEMO_PRODUCTS: Array<[ingredientId: string | null, name: string, unitQuant
   ['sojasaus', 'Sojasaus', '250 ml', 199],
   ['kruiden', 'Italiaanse kruiden', '20 gram', 129],
   ['knoflook', 'Knoflook', '3 stuks', 99],
+  ['zilvervliesrijst', 'Zilvervliesrijst', '1 kg', 179], ['peer', 'Peren', '4 stuks', 199],
+  ['wortel', 'Wortelen', '1 kg', 119], ['linzen', 'Linzen in blik', '400 gram', 89],
+  ['kikkererwten', 'Kikkererwten', '400 gram', 89], ['tofu', 'Tofu naturel', '375 gram', 199],
+  ['ongezouten_noten', 'Ongezouten gemengde noten', '200 gram', 249], ['pindakaas', 'Pindakaas 100% pinda', '350 gram', 199],
+  ['pure_chocolade', 'Pure chocolade 70%', '100 gram', 149],
 ];
 
 const catalog: Array<ProductCandidate & { ingredientId: string | null }> = DEMO_PRODUCTS.map(([ingredientId, name, unitQuantity, priceCents, unavailable], index) => ({
