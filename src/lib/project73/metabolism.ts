@@ -178,7 +178,7 @@ export const DEFAULT_METABOLIC_SETTINGS: MetabolicSettings = {
   version: 1,
   activityFactor: 1.25,
   timeframeMonths: 12,
-  previousGoalWeightKg: 75,
+  previousGoalWeightKg: null,
   pace: 'target',
   desiredLossKgPerWeek: [0.25, 0.5],
   strengthSessionsPerWeek: 2,

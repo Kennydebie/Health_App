@@ -16,19 +16,19 @@ function project75Payload(): AppData {
 }
 
 describe('Project 75 → Project 73 upgrade', () => {
-  it('moves the goal to 73 kg and keeps every history record', () => {
+  it('keeps the 75 kg goal and every history record', () => {
     const legacy = project75Payload();
     const upgraded = migrateAppData(legacy);
-    expect(upgraded.version).toBe(14);
-    expect(upgraded.profile.goalWeightKg).toBe(73);
+    expect(upgraded.version).toBe(15);
+    expect(upgraded.profile.goalWeightKg).toBe(75);
     expect(upgraded.profile.age).toBe(30);
-    expect(upgraded.activeGoal).toMatchObject({ name: 'Project 73', targetWeightKg: 73 });
-    expect(upgraded.metabolicSettings.previousGoalWeightKg).toBe(75);
+    expect(upgraded.activeGoal).toMatchObject({ targetWeightKg: 75 });
+    expect(upgraded.metabolicSettings.previousGoalWeightKg).toBeNull();
     expect(upgraded.measurements.map((item) => item.id)).toEqual(expect.arrayContaining(legacy.measurements.filter((item) => !item.isDemo).map((item) => item.id)));
     expect(upgraded.foodLog).toHaveLength(legacy.foodLog.length);
     expect(upgraded.sessions).toHaveLength(legacy.sessions.length);
     expect(upgraded.mealPlans).toEqual([]);
-    expect(upgraded.upgradeNotice?.changes.join(' ')).toContain('75 kg naar 73 kg');
+    expect(upgraded.upgradeNotice?.changes.join(' ')).not.toContain('73 kg');
     expect(validateAppData(upgraded).valid).toBe(true);
   });
 
@@ -54,9 +54,30 @@ describe('Project 75 → Project 73 upgrade', () => {
     expect(twice.profile).toEqual(once.profile);
     expect(twice.upgradeNotice).toEqual(once.upgradeNotice);
     const fresh = createInitialData();
-    expect(fresh.version).toBe(14);
-    expect(fresh.profile).toMatchObject({ age: 30, goalWeightKg: 73, calorieTarget: 1800, proteinTarget: 140 });
+    expect(fresh.version).toBe(15);
+    expect(fresh.profile).toMatchObject({ age: 30, goalWeightKg: 75, calorieTarget: 1800, proteinTarget: 140 });
     expect(migrateAppData(fresh).upgradeNotice).toBeNull();
+  });
+
+  it('restores 75 kg when an earlier version had moved the goal to 73 kg automatically', () => {
+    const v14 = { ...createSeedData(), version: 14 } as AppData;
+    const auto = migrateAppData({ ...structuredClone(v14), version: 14 });
+    const earlier: AppData = { ...auto, version: 14, profile: { ...auto.profile, goalWeightKg: 73 }, activeGoal: { ...auto.activeGoal, name: 'Project 73', targetWeightKg: 73, targetRangeKg: [72.5, 73.5] }, metabolicSettings: { ...auto.metabolicSettings, previousGoalWeightKg: 75, overrides: { ...auto.metabolicSettings.overrides, kcal: null, protein: null } } };
+    const restored = migrateAppData(structuredClone(earlier));
+    expect(restored.version).toBe(15);
+    expect(restored.profile.goalWeightKg).toBe(75);
+    expect(restored.activeGoal).toMatchObject({ targetWeightKg: 75, targetRangeKg: [74.5, 75.5] });
+    expect(restored.metabolicSettings.previousGoalWeightKg).toBeNull();
+    expect(restored.measurements).toHaveLength(earlier.measurements.length);
+    // Runs once: a 73 kg goal chosen later (with 75 as milestone) is left alone.
+    const chosen = migrateAppData({ ...structuredClone(restored), profile: { ...restored.profile, goalWeightKg: 73 }, metabolicSettings: { ...restored.metabolicSettings, previousGoalWeightKg: 75 } });
+    expect(chosen.profile.goalWeightKg).toBe(73);
+  });
+
+  it('keeps a goal the user chose themselves when restoring', () => {
+    const auto = migrateAppData(createInitialData());
+    const own: AppData = { ...auto, version: 14, profile: { ...auto.profile, goalWeightKg: 72 }, metabolicSettings: { ...auto.metabolicSettings, previousGoalWeightKg: 75 } };
+    expect(migrateAppData(own).profile.goalWeightKg).toBe(72);
   });
 
   it('merges meal plans by last update and unions favourites', () => {

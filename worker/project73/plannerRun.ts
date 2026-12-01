@@ -7,10 +7,10 @@ import { formatSlot, proposalFromSlot, proposeDelivery } from '../../src/lib/foo
 import { recordPurchases, recordUsage } from '../../src/lib/foodPlanner/inventory';
 import { learnFromSignal } from '../../src/lib/foodPlanner/preferences';
 import { amsterdamDate, decideRun } from '../../src/lib/foodPlanner/schedule';
-import { FOOD_PLANNER_DATA_VERSION, normalizeFoodPlanner } from '../../src/lib/foodPlanner/state';
+import { normalizeFoodPlanner } from '../../src/lib/foodPlanner/state';
 import { shoppingTotals } from '../../src/lib/project73/grocery';
 import { allRecipes } from '../../src/lib/project73/selectors';
-import { withProject73Fields } from '../../src/lib/project73/upgrade';
+import { APP_DATA_VERSION, restoreGoal75, withProject73Fields } from '../../src/lib/project73/upgrade';
 import type { FoodPlannerState, ImplicitSignal, PlanningCycle, PlanningRunLog } from '../../src/types/foodPlanner';
 import type { AppData } from '../../src/types/models';
 import type { MealPlan } from '../../src/types/project73';
@@ -52,7 +52,10 @@ export function seedFor(userId: string, cycleStart: string) {
 /** Prepares stored data for the planner without running the client-side v12→v13 upgrade. */
 export function plannerData(data: AppData | null): AppData | null {
   if (!data || data.version < 13) return null;
-  return { ...withProject73Fields(data), version: Math.max(data.version, FOOD_PLANNER_DATA_VERSION) };
+  const filled = withProject73Fields(data);
+  // The v15 goal fix must run before the version moves to 15, or the client would skip it.
+  const restored = data.version < 15 ? restoreGoal75(filled, amsterdamDate()) : filled;
+  return { ...restored, version: Math.max(data.version, APP_DATA_VERSION) };
 }
 
 function cartCounts(cart: CartSnapshot) {

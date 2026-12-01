@@ -2,7 +2,7 @@
 
 **AI-voedingscoach en automatische Picnic-boodschappen.** Vertel de app je doel; hij rekent je dagdoelen uit, maakt een praktisch maaltijdplan, zoekt de producten bij Picnic en zet je mandje klaar. Jij controleert en keurt goed.
 
-Project 73 is the upgrade of the existing *Project 75* app in this repository. The goal moved from 75 kg to 73 kg (75 kg is kept as a milestone), the interface is Dutch, and meal planning, grocery optimisation and a Picnic integration were added. All existing data and features (workout logger, adaptive training planner, FitDays import, progress photos, backups) are preserved.
+Project 73 is the upgrade of the existing *Project 75* app in this repository. The goal weight is 75 kg, the interface is Dutch, and meal planning, grocery optimisation and a Picnic integration were added. All existing data and features (workout logger, adaptive training planner, FitDays import, progress photos, backups) are preserved.
 
 ## What it does
 
@@ -77,7 +77,7 @@ Optional. `AI_PROVIDER=openai` (default, uses `OPENAI_API_KEY`) or `anthropic` (
 2. Set the Worker secrets: `PICNIC_TOKEN_ENCRYPTION_KEY`, optionally `OPENAI_API_KEY`/`ANTHROPIC_API_KEY`, `FITDAYS_SESSION_SECRET`, `USDA_API_KEY`; variables `PICNIC_MODE=live`, `PICNIC_CHECKOUT_ENABLED=false`.
 3. Publish through Codex/Sites as before. `wrangler.jsonc` declares the planner cron; if the host ignores Cron Triggers, the planner still runs when the app is opened on a cycle day.
 4. Publish note: the planner needs a connected Picnic account to fill the real cart; without it the cycle is planned and marked *needs attention*. All schema statements are `CREATE … IF NOT EXISTS`, and the Worker also ensures them at runtime, so a new deployment initialises safely.
-5. Existing accounts are upgraded on first load (v12 → v13): goal 75 → 73 kg, age 29 → 30, untouched default targets recalculated, edited targets kept as overrides with a suggestion card. No history is changed.
+5. Existing accounts are upgraded on first load (v12 → v15): the goal stays 75 kg (accounts that an earlier version had moved to 73 kg automatically are restored to 75 kg), age 29 → 30, untouched default targets recalculated, edited targets kept as overrides with a suggestion card. No history is changed.
 
 ## Features that need real credentials or manual verification
 
