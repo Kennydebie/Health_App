@@ -7,11 +7,7 @@ export interface MediaObjectBody {
 }
 
 export interface MediaBucket {
-  put(key: string, value: ArrayBuffer, options?: {
-    httpMetadata?: { contentType?: string };
-    customMetadata?: Record<string, string>;
-    onlyIf?: Headers;
-  }): Promise<unknown | null>;
+  put(key: string, value: ArrayBuffer, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
   get(key: string): Promise<MediaObjectBody | null>;
   delete(key: string | string[]): Promise<void>;
 }
