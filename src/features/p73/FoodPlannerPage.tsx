@@ -5,7 +5,7 @@ import type { ShoppingController } from '../../state/useShopping';
 import type { FoodPlannerController } from '../../state/useFoodPlanner';
 import { allIngredients, getIngredient } from '../../data/project73/ingredients';
 import { BASIC_PRODUCT_IDS, SPECIAL_SPICE_IDS, STANDARD_SPICE_IDS } from '../../data/foodPlanner/catalog';
-import { answerQuestion, completeSpiceSetup, CUISINE_LABELS, freezeMealPortions, freezerAction, rateRecipe, replacePlannerMeal, setStock, submitFeedback, toggleInList, updatePlannerSettings, updateTaste } from '../../lib/foodPlanner/actions';
+import { answerQuestion, answerQuestions, completeSpiceSetup, CUISINE_LABELS, freezeMealPortions, freezerAction, rateRecipe, replacePlannerMeal, setStock, setStockMany, submitFeedback, toggleInList, updatePlannerSettings, updateTaste } from '../../lib/foodPlanner/actions';
 import { budgetMessage } from '../../lib/foodPlanner/budget';
 import { currentCycle, plannerState } from '../../lib/foodPlanner/cycle';
 import { formatSlot, isEveningSlot } from '../../lib/foodPlanner/delivery';
@@ -108,18 +108,48 @@ function BudgetCard({ cycle }: { cycle: PlanningCycle }) {
   );
 }
 
+type BulkAction = { label: string; run: (ids: string[]) => void };
+
+/** "Selecteer alles" + buttons that act on every ticked row at once. */
+function BulkBar({ ids, selected, setSelected, actions }: { ids: string[]; selected: string[]; setSelected: (next: string[]) => void; actions: BulkAction[] }) {
+  const picked = selected.filter((id) => ids.includes(id));
+  const all = ids.length > 0 && picked.length === ids.length;
+  return (
+    <div className="p73-row between" style={{ flexWrap: 'wrap', gap: 8, padding: '8px 0', borderBottom: '1px solid var(--line-soft)', marginBottom: 6 }}>
+      <label className="p73-row" style={{ gap: 8, cursor: 'pointer' }}>
+        <input type="checkbox" checked={all} onChange={() => setSelected(all ? selected.filter((id) => !ids.includes(id)) : [...new Set([...selected, ...ids])])} aria-label="Selecteer alles" />
+        <span>{picked.length ? `${picked.length} geselecteerd` : 'Selecteer alles'}</span>
+      </label>
+      <div className="p73-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+        {actions.map((action) => <button key={action.label} type="button" className="p73-btn secondary small" disabled={!picked.length} onClick={() => { action.run(picked); setSelected(selected.filter((id) => !picked.includes(id))); }}>{action.label}{picked.length ? ` (${picked.length})` : ''}</button>)}
+      </div>
+    </div>
+  );
+}
+
+function RowCheck({ id, label, selected, setSelected }: { id: string; label: string; selected: string[]; setSelected: (next: string[]) => void }) {
+  return <input type="checkbox" checked={selected.includes(id)} onChange={() => setSelected(toggleInList(selected, id))} aria-label={`Selecteer ${label}`} style={{ marginTop: 3, flex: 'none' }} />;
+}
+
 function QuestionsCard({ controller }: { controller: AppController }) {
+  const [selected, setSelected] = useState<string[]>([]);
   const state = plannerState(controller.data);
   // Until the one-time spice set-up is done, that card covers the standard spices and basics.
   const setupIds = new Set<string>([...STANDARD_SPICE_IDS, ...BASIC_PRODUCT_IDS]);
-  const open = state.questions.filter((question) => !question.answer && (state.staplesSetupDone || !setupIds.has(question.itemId))).slice(-6);
+  const open = state.questions.filter((question) => !question.answer && (state.staplesSetupDone || !setupIds.has(question.itemId)));
   if (!open.length) return null;
+  const ids = open.map((question) => question.id);
+  const bulk = (answer: 'yes' | 'low' | 'no') => (picked: string[]) => controller.apply(answerQuestions(picked, answer));
   return (
     <article className="p73-card">
-      <div className="p73-card-head"><div><p className="p73-kicker">Even checken</p><h2>Heb je dit nog?</h2><p>Onbeantwoorde basisproducten staan al in je mandje (veilige keuze). Zeg “Ja” en het gaat eruit bij de volgende update.</p></div></div>
+      <div className="p73-card-head"><div><p className="p73-kicker">Even checken</p><h2>Heb je dit nog?</h2><p>Onbeantwoorde basisproducten staan al in je mandje (veilige keuze). Zeg “Ja” en het gaat eruit bij de volgende update. Vink meerdere aan om ze in één keer te beantwoorden.</p></div></div>
+      <BulkBar ids={ids} selected={selected} setSelected={setSelected} actions={[{ label: 'Ja, heb ik', run: bulk('yes') }, { label: 'Bijna op', run: bulk('low') }, { label: 'Nee, op', run: bulk('no') }]} />
       <div className="p73-stack" style={{ gap: 8 }}>
-        {open.map((question) => <div key={question.id} className="p73-row between" style={{ borderBottom: '1px solid var(--line-soft)', paddingBottom: 8 }}>
-          <span><strong>{question.text}</strong><br /><small className="muted">{question.reason}</small></span>
+        {open.map((question) => <div key={question.id} className="p73-row between" style={{ borderBottom: '1px solid var(--line-soft)', paddingBottom: 8, alignItems: 'flex-start' }}>
+          <label className="p73-row" style={{ gap: 8, alignItems: 'flex-start', flex: 1, minWidth: 0, cursor: 'pointer' }}>
+            <RowCheck id={question.id} label={question.text} selected={selected} setSelected={setSelected} />
+            <span><strong>{question.text}</strong><br /><small className="muted">{question.reason}</small></span>
+          </label>
           <div className="p73-row" style={{ gap: 6 }}>
             <button type="button" className="p73-btn ghost small" onClick={() => controller.apply(answerQuestion(question.id, 'yes'))}>Ja</button>
             <button type="button" className="p73-btn ghost small" onClick={() => controller.apply(answerQuestion(question.id, 'low'))}>Bijna op</button>
@@ -279,6 +309,9 @@ function StockTab({ controller }: { controller: AppController }) {
   const state = plannerState(controller.data);
   const today = amsterdamDate();
   const [adding, setAdding] = useState('');
+  const [selected, setSelected] = useState<string[]>([]);
+  const bulk = (status: 'present' | 'low' | 'out') => (picked: string[]) => controller.apply(setStockMany(picked, status));
+  const bulkActions: BulkAction[] = [{ label: 'Heb ik', run: bulk('present') }, { label: 'Bijna op', run: bulk('low') }, { label: 'Op', run: bulk('out') }];
   const groups = new Map<InventoryLocation, typeof state.inventory>();
   for (const item of state.inventory) groups.set(item.location, [...(groups.get(item.location) ?? []), item]);
   const addable = allIngredients.filter((item) => !state.inventory.some((entry) => entry.itemId === item.id)).sort((a, b) => a.name.localeCompare(b.name));
@@ -291,12 +324,16 @@ function StockTab({ controller }: { controller: AppController }) {
       </article>
       {[...groups.entries()].map(([location, items]) => <article key={location} className="p73-card">
         <div className="p73-card-head"><div><h2>{LOCATION_LABELS[location]}</h2></div><Package size={20} color="var(--muted)" /></div>
+        <BulkBar ids={items.map((item) => item.itemId)} selected={selected} setSelected={setSelected} actions={bulkActions} />
         {items.sort((a, b) => ingredientName(a.itemId).localeCompare(ingredientName(b.itemId))).map((item) => {
           const ingredient = getIngredient(item.itemId);
           const estimate = ingredient ? estimateStatus(item, ingredient, today) : null;
           const tone = estimate?.status === 'present' || estimate?.status === 'probably_present' ? 'good' : estimate?.status === 'unknown' ? '' : 'warn';
           return <div key={item.itemId} className="p73-row between" style={{ borderBottom: '1px solid var(--line-soft)', padding: '6px 0' }}>
-            <span>{ingredientName(item.itemId)} <span className={`pill ${tone}`} title={estimate?.reason}>{estimate ? INVENTORY_STATUS_LABELS[estimate.status] : 'Onbekend'}</span></span>
+            <label className="p73-row" style={{ gap: 8, flex: 1, minWidth: 0, cursor: 'pointer' }}>
+              <RowCheck id={item.itemId} label={ingredientName(item.itemId)} selected={selected} setSelected={setSelected} />
+              <span>{ingredientName(item.itemId)} <span className={`pill ${tone}`} title={estimate?.reason}>{estimate ? INVENTORY_STATUS_LABELS[estimate.status] : 'Onbekend'}</span></span>
+            </label>
             <div className="p73-row" style={{ gap: 4 }}>
               <button type="button" className="p73-btn ghost small" onClick={() => controller.apply(setStock(item.itemId, 'present'))}>Heb ik</button>
               <button type="button" className="p73-btn ghost small" onClick={() => controller.apply(setStock(item.itemId, 'low'))}>Bijna op</button>

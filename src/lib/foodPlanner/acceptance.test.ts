@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { createInitialData } from '../../data/initialData';
 import { BASIC_PRODUCT_IDS, STANDARD_SPICE_IDS } from '../../data/foodPlanner/catalog';
-import { getIngredient } from '../../data/project73/ingredients';
+import { allIngredients, getIngredient } from '../../data/project73/ingredients';
 import type { AppData } from '../../types/models';
 import type { DeliverySlotView, ShoppingItem } from '../../types/shopping';
 import { migrateAppData } from '../appDataMigration';
 import { consolidateRequirements } from '../project73/grocery';
 import { allRecipes } from '../project73/selectors';
 import { addDays } from '../project73/weightTrend';
-import { answerQuestion, completeSpiceSetup, replacePlannerMeal, setStock, submitFeedback } from './actions';
+import { answerQuestion, answerQuestions, completeSpiceSetup, replacePlannerMeal, setStock, setStockMany, submitFeedback } from './actions';
 import { budgetCategory, budgetMessage, budgetSummary } from './budget';
 import { bestBudgetSwap, priceRequirements, swapCandidates } from './budgetSwap';
 import { allRecipes as recipesOf } from '../project73/selectors';
@@ -211,6 +211,25 @@ describe('6–7. spices at home and uncertain stock', () => {
     const answered = answerQuestion('q1', 'yes', NOW.toISOString())(withQuestion);
     const after = cycleRequirements(answered, plannerState(answered), first.plan, first.cycle, '2026-12-01');
     expect(after.requirements.find((requirement) => requirement.ingredientId === fresh0.ingredientId)!.netAmount).toBe(0);
+  });
+});
+
+describe('7b. answering several stock items at once', () => {
+  it('answers every selected question with one tap and leaves the rest open', () => {
+    const data = fresh();
+    const state = plannerState(data);
+    const ids = ['eieren', 'melk', 'yoghurt'].filter((id) => getIngredient(id));
+    const questions = ids.map((itemId, index) => ({ id: `q${index}`, itemId, text: itemId, reason: '', cycleStart: '2026-12-01', createdAt: NOW.toISOString(), addedToCartByDefault: true }));
+    const withQuestions = withPlanner(data, { ...state, questions: questions as never });
+    const answered = plannerState(answerQuestions(['q0', 'q1'], 'no', NOW.toISOString())(withQuestions));
+    expect(answered.questions.filter((question) => question.answer === 'no').map((question) => question.id)).toEqual(['q0', 'q1'].slice(0, Math.min(2, ids.length)));
+    expect(answered.questions.find((question) => question.id === 'q2')?.answer ?? undefined).toBeUndefined();
+  });
+
+  it('marks several stock items as out with one tap', () => {
+    const ids = allIngredients.slice(0, 3).map((item) => item.id);
+    const after = plannerState(setStockMany(ids, 'out', NOW.toISOString())(fresh()));
+    for (const id of ids) expect(after.inventory.find((item) => item.itemId === id)?.lastEvidence).toBe('user_out');
   });
 });
 
