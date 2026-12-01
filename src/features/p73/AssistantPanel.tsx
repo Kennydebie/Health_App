@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Mic, Send, Sparkles, X } from 'lucide-react';
+import { MessageCircle, Mic, Send, X } from 'lucide-react';
 import type { AppController } from '../../state/useAppData';
 import type { ShoppingController } from '../../state/useShopping';
 import type { Page } from '../../components/AppShell';
@@ -104,18 +104,28 @@ function buildProposal(intent: AssistantIntent, data: AppData, controller: AppCo
   }
 }
 
-export function AssistantPanel({ controller, shopping, navigate }: { controller: AppController; shopping: ShoppingController; navigate: (page: Page, sub?: string) => void }) {
+export function AssistantPanel({ controller, shopping, navigate, showLauncher = true }: { controller: AppController; shopping: ShoppingController; navigate: (page: Page, sub?: string) => void; showLauncher?: boolean }) {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
   const [messages, setMessages] = useState<Message[]>([{ id: 'hello', role: 'bot', text: 'Hoi! Vraag me iets over je plan, boodschappen of voortgang. Ik stel een wijziging voor; jij beslist.' }]);
   const logRef = useRef<HTMLDivElement>(null);
+  const launcherRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const Recognition = speechRecognition();
 
   useEffect(() => {
-    logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' });
-  }, [messages, open]);
+    logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'instant' });
+  }, [messages, open, showLauncher]);
+  useEffect(() => {
+    if (open && showLauncher) inputRef.current?.focus({ preventScroll: true });
+  }, [open, showLauncher]);
+
+  const close = () => {
+    setOpen(false);
+    window.requestAnimationFrame(() => launcherRef.current?.focus());
+  };
 
   const send = async (text: string) => {
     const message = text.trim();
@@ -148,7 +158,10 @@ export function AssistantPanel({ controller, shopping, navigate }: { controller:
       reply = ruleReply(intent);
       source = 'rules';
     }
-    const built = buildProposal(intent, data, controller, shopping, navigate);
+    const built = buildProposal(intent, data, controller, shopping, (page, tab) => {
+      setOpen(false);
+      navigate(page, tab);
+    });
     setMessages((current) => [...current, { id: `b${Date.now()}`, role: 'bot', text: built.text ?? reply, proposal: built.proposal, source }]);
     setBusy(false);
   };
@@ -169,11 +182,14 @@ export function AssistantPanel({ controller, shopping, navigate }: { controller:
     recognition.start();
   };
 
-  if (!open) return <button type="button" className="assistant-fab" onClick={() => setOpen(true)} aria-label="Open assistent"><Sparkles size={19} /><span>Assistent</span></button>;
+  if (!showLauncher) return null;
+  if (!open) return <div className="p75-menu-help"><button ref={launcherRef} type="button" className="p73-btn secondary" onClick={() => setOpen(true)}><MessageCircle size={17} />Hulp bij je menu</button></div>;
 
   return (
-    <div className="assistant-panel" role="dialog" aria-label="Assistent">
-      <header><strong><Sparkles size={17} color="var(--accent)" />Assistent</strong><button type="button" className="p73-btn ghost small icon" onClick={() => setOpen(false)} aria-label="Sluiten"><X size={17} /></button></header>
+    <div className="assistant-panel" role="dialog" aria-label="Hulp bij je menu" onKeyDown={(event) => {
+      if (event.key === 'Escape') close();
+    }}>
+      <header><strong><MessageCircle size={17} color="var(--accent)" />Hulp bij je menu</strong><button type="button" className="p73-btn ghost small icon" onClick={close} aria-label="Sluiten"><X size={17} /></button></header>
       <div className="assistant-log" ref={logRef} aria-live="polite">
         {messages.map((message) => (
           <div key={message.id} className={`bubble ${message.role}`}>
@@ -191,7 +207,7 @@ export function AssistantPanel({ controller, shopping, navigate }: { controller:
         {messages.length <= 1 ? <div className="assistant-suggestions">{EXAMPLES.map((example) => <button key={example} type="button" onClick={() => void send(example)}>{example}</button>)}</div> : null}
       </div>
       <form className="assistant-input" onSubmit={(event) => { event.preventDefault(); void send(input); }}>
-        <input value={input} onChange={(event) => setInput(event.target.value)} placeholder="Typ een verzoek…" aria-label="Bericht aan assistent" maxLength={600} />
+        <input ref={inputRef} value={input} onChange={(event) => setInput(event.target.value)} placeholder="Typ een verzoek…" aria-label="Bericht aan assistent" maxLength={600} />
         {Recognition ? <button type="button" className={`p73-btn ${listening ? 'primary' : 'secondary'} icon`} onClick={listen} aria-label="Inspreken" disabled={busy}><Mic size={16} /></button> : <span />}
         <button type="submit" className="p73-btn primary icon" aria-label="Versturen" disabled={busy || !input.trim()}><Send size={16} /></button>
       </form>

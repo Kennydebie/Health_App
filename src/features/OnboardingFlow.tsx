@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, ChefHat, Scale, Sparkles, Target } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, ChefHat, Scale, Target } from 'lucide-react';
 import { toDateKey } from '../lib/date';
 import type { AppController } from '../state/useAppData';
 import { ACTIVITY_LEVELS, recommendTargets } from '../lib/project73/metabolism';
 import { createPlan, recalculateTargets, updateMetabolicSettings, updatePlanningPreferences } from '../lib/project73/actions';
 import type { Allergen } from '../types/project73';
 import { longDate, nlNumber } from '../lib/project73/format';
+import { SignInLink } from './p73/ui';
 
 interface OnboardingFlowProps { controller: AppController }
 
@@ -15,7 +16,7 @@ const ALLERGENS: Array<[Allergen, string]> = [['gluten', 'Gluten'], ['melk', 'Me
 
 const parse = (value: string) => Number(value.replace(',', '.'));
 
-/** Dutch first-run setup for Project 73, prefilled with the agreed starting profile. Everything stays editable later. */
+/** Dutch first-run setup for Project 75, prefilled with the agreed starting profile. Everything stays editable later. */
 export function OnboardingFlow({ controller }: OnboardingFlowProps) {
   const { data } = controller;
   const today = toDateKey();
@@ -53,7 +54,8 @@ export function OnboardingFlow({ controller }: OnboardingFlowProps) {
     <div className="modal-backdrop" role="presentation" style={{ zIndex: 200 }}>
       <section className="p73-card p73" role="dialog" aria-modal="true" aria-labelledby="onboarding-title" style={{ width: 'min(680px, calc(100vw - 24px))', maxHeight: 'calc(100dvh - 24px)', overflowY: 'auto', margin: 'auto', gap: 16, pointerEvents: 'auto' }}>
         <header className="p73-row between">
-          <div className="p73-row"><span className="brand-mark"><Sparkles size={18} /></span><div><p className="p73-kicker" style={{ margin: 0 }}>Project 73</p><strong>Stap {step + 1} van 3 · {steps[step]}</strong></div></div>
+          <div className="p73-row"><span className="p75-wordmark__seal" aria-hidden="true">75</span><div><p className="p73-kicker" style={{ margin: 0 }}>Project 75</p><strong>Stap {step + 1} van 3 · {steps[step]}</strong></div></div>
+          {controller.syncStatus === 'auth_required' ? <SignInLink /> : null}
         </header>
         <div className="journey__track" aria-hidden="true"><div className="journey__fill" style={{ width: `${((step + 1) / 3) * 100}%` }} /></div>
 
@@ -111,7 +113,7 @@ export function OnboardingFlow({ controller }: OnboardingFlowProps) {
           {step > 0 ? <button type="button" className="p73-btn secondary" onClick={() => setStep((value) => value - 1)}><ArrowLeft size={16} />Terug</button> : <span />}
           {step < 2
             ? <button type="button" className="p73-btn primary" disabled={!validBasics} onClick={() => setStep((value) => value + 1)}>Verder<ArrowRight size={16} /></button>
-            : <button type="button" className="p73-btn primary" disabled={!validBasics || trainingDays.length < 1} onClick={complete}><Check size={16} />Start Project 73</button>}
+            : <button type="button" className="p73-btn primary" disabled={!validBasics || trainingDays.length < 1} onClick={complete}><Check size={16} />Start Project 75</button>}
         </footer>
       </section>
     </div>

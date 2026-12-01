@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowRight, CalendarClock, Check, CircleSlash, ExternalLink, Leaf, PackageCheck, PiggyBank, RefreshCw, Search, ShieldCheck, ShoppingBasket, Undo2, Wallet } from 'lucide-react';
 import type { AppController } from '../../state/useAppData';
 import type { ShoppingController } from '../../state/useShopping';
@@ -40,7 +40,7 @@ interface ProductDetailView {
 function ProductDialog({ product, close }: { product: ProductDetailView; close: () => void }) {
   const nutrition = product.nutrition;
   return <Modal open onClose={close} title={product.name} subtitle={product.brand ?? undefined} size="medium">
-    <div className="p73 shop-detail">
+    <div className="p73 p75-shopping-dialog shop-detail">
       <PlannerImage kind="product" productId={product.productId} src={product.imageUrl} category={product.category} label={product.name} className="shop-detail__picture" />
       <div className="shop-detail__meta">
         {product.quantity ? <span>{product.quantity}</span> : null}
@@ -53,53 +53,108 @@ function ProductDialog({ product, close }: { product: ProductDetailView; close: 
   </Modal>;
 }
 
-function ItemRow({ item, shopping, openProduct }: { item: ShoppingItem; shopping: ShoppingController; openProduct: (detail: ProductDetailView) => void }) {
+function ItemRow({ item, shopping, openProduct, checked = false, onCheck }: { item: ShoppingItem; shopping: ShoppingController; openProduct: (detail: ProductDetailView) => void; checked?: boolean; onCheck?: () => void }) {
   const line = item.lines[0];
   const product = line?.product;
   const inactive = item.status !== 'matched';
   const category = getIngredient(item.ingredientId)?.category;
   const productImage = shopping.status?.productImagesAllowed && product?.source === 'picnic' ? product.imageUrl : null;
   return (
-    <div className={`shop-item${inactive ? ' muted' : ''}`}>
+    <div className={`shop-item${inactive ? ' muted' : ''}${checked ? ' is-checked' : ''}`}>
+      {onCheck ? <button type="button" className="grocery-check" role="checkbox" aria-checked={checked} aria-label={`Afvinken: ${product?.name ?? item.name}`} onClick={onCheck}><span>{checked ? <Check size={18} aria-hidden="true" /> : null}</span></button> : <span className="grocery-check-spacer" />}
       <button type="button" className="shop-photo-button" aria-label={`Bekijk ${product?.name ?? item.name}`} onClick={() => openProduct({ productId: product?.source === 'picnic' ? product.productId : null, name: product?.name ?? item.name, category, imageUrl: productImage, quantity: product?.unitQuantity ?? describeQuantity(item.neededAmount, item.unit), priceCents: product?.priceCents, brand: product?.brand, promo: product?.promoLabel, unavailable: product?.isUnavailable, nutrition: item.nutritionPer100 })}>
         <PlannerImage kind="product" productId={product?.source === 'picnic' ? product.productId : null} src={productImage} category={category} label={product?.name ?? item.name} />
       </button>
       <div className="shop-item__main">
-        <strong>{product ? product.name : item.name}{product?.brand && product.source === 'picnic' ? <span className="muted"> · {product.brand}</span> : null}{product?.source === 'demo' ? <span className="pill demo" style={{ marginLeft: 6, minHeight: 18, fontSize: 10 }}>DEMO</span> : null}</strong>
-        <span>
-          Nodig: {describeQuantity(item.neededAmount, item.unit)}{item.pantryAmount > 0 ? ` (−${describeQuantity(item.pantryAmount, item.unit)} voorraad)` : ''}
-          {item.status === 'matched' ? <> · Koopt: {item.lines.map((entry) => `${entry.count}× ${entry.product.unitQuantity}`).join(' + ')}</> : null}
-        </span>
-        {item.status === 'matched' && item.surplusAmount > 0 ? <span>Over: {describeQuantity(item.surplusAmount, item.unit)}{item.wasteRisk === 'high' ? ' · ⚠ risico op weggooien' : item.wasteRisk === 'low' ? ' · beetje over' : ' · blijft goed'}</span> : null}
-        {inactive ? <span className={`pill ${item.status === 'unavailable' || item.status === 'no_match' || item.status === 'search_failed' ? 'warn' : ''}`} style={{ justifySelf: 'start' }}>{STATUS_TEXT[item.status]}</span> : null}
-        {item.note ? <span className="small">{item.note}</span> : null}
+        <strong>{product ? product.name : item.name}</strong>
+        <span>{item.status === 'matched' ? item.lines.map((entry) => `${entry.count} × ${entry.product.unitQuantity}`).join(' + ') : describeQuantity(item.netAmount, item.unit)}</span>
+        {inactive ? <span className="grocery-item-status">{STATUS_TEXT[item.status]}</span> : null}
       </div>
       <div className="shop-item__price">
-        {item.status === 'matched' ? <><strong>{euro(item.costCents)}</strong><span className="muted small">{euro(item.consumedCostCents)} opgegeten</span></> : null}
-        <div className="p73-row" style={{ gap: 4 }}>
-          {item.status === 'matched' ? <button type="button" className="p73-btn ghost small" disabled={shopping.busy === 'item'} onClick={() => void shopping.updateItem({ action: 'remove', ingredientId: item.ingredientId })}><CircleSlash size={14} />Niet nodig</button> : null}
-          {item.status === 'removed' ? <button type="button" className="p73-btn ghost small" disabled={shopping.busy === 'item'} onClick={() => void shopping.updateItem({ action: 'restore', ingredientId: item.ingredientId })}><Undo2 size={14} />Terugzetten</button> : null}
-        </div>
+        {item.status === 'matched' ? <strong>{euro(item.costCents)}</strong> : null}
+        {checked ? <span>Afgevinkt</span> : null}
       </div>
-      {item.alternatives.length > (item.status === 'matched' ? 1 : 0) ? (
-        <details>
-          <summary>{item.status === 'matched' ? 'Ander product kiezen' : 'Vervangers bekijken'} ({item.alternatives.length})</summary>
-          <div className="alt-list">
+      <details className="grocery-item-details">
+        <summary>Details{item.alternatives.length > 1 ? ' & alternatieven' : ''}</summary>
+        <div className="grocery-item-facts">
+          <p>Nodig voor je maaltijden: {describeQuantity(item.neededAmount, item.unit)}{item.pantryAmount > 0 ? ` · ${describeQuantity(item.pantryAmount, item.unit)} al in voorraad` : ''}.</p>
+          {item.status === 'matched' ? <p>{euro(item.consumedCostCents)} is toegerekend aan wat je in dit plan gebruikt.{item.surplusAmount > 0 ? ` Er blijft ${describeQuantity(item.surplusAmount, item.unit)} over${item.wasteRisk === 'high' ? '; gebruik dit op tijd' : ' voor later'}.` : ''}</p> : null}
+          {item.note ? <p>{item.note}</p> : null}
+          <div className="p73-row">
+            {item.status === 'matched' ? <button type="button" className="p73-btn ghost small" disabled={shopping.busy != null} onClick={() => void shopping.updateItem({ action: 'remove', ingredientId: item.ingredientId })}><CircleSlash size={14} />Niet nodig voor dit plan</button> : null}
+            {item.status === 'removed' ? <button type="button" className="p73-btn ghost small" disabled={shopping.busy != null} onClick={() => void shopping.updateItem({ action: 'restore', ingredientId: item.ingredientId })}><Undo2 size={14} />Terugzetten</button> : null}
+          </div>
+        </div>
+        {item.alternatives.length > (item.status === 'matched' ? 1 : 0) ? <div className="alt-list" aria-label={`Alternatieven voor ${item.name}`}>
             {item.alternatives.map((alternative) => {
               const count = Math.max(1, Math.ceil(item.netAmount / alternative.coverage - 1e-9));
               const selected = line?.product.productId === alternative.product.productId;
               return (
-                <button key={alternative.product.productId} type="button" className={selected ? 'selected' : ''} disabled={alternative.product.isUnavailable || shopping.busy === 'item'} onClick={() => void shopping.updateItem({ action: 'select', ingredientId: item.ingredientId, productId: alternative.product.productId, count })}>
+                <button key={alternative.product.productId} type="button" className={selected ? 'selected' : ''} aria-pressed={selected} disabled={alternative.product.isUnavailable || shopping.busy != null} onClick={() => void shopping.updateItem({ action: 'select', ingredientId: item.ingredientId, productId: alternative.product.productId, count })}>
                   <span className="shop-row-with-photo"><PlannerImage kind="product" productId={alternative.product.source === 'picnic' ? alternative.product.productId : null} className="shop-thumb-small" category={category} src={shopping.status?.productImagesAllowed && alternative.product.source === 'picnic' ? alternative.product.imageUrl : null} label={alternative.product.name} /><span><strong>{alternative.product.name}</strong> <span className="muted">{alternative.product.unitQuantity}{alternative.product.isUnavailable ? ' · niet leverbaar' : ''}{alternative.product.boughtBefore ? ' · eerder gekocht' : ''}</span></span></span>
-                  <span>{count}× {euro(alternative.product.priceCents)}</span>
+                  <span>{euro(count * alternative.product.priceCents)}<small>{count} verpakking{count === 1 ? '' : 'en'}</small></span>
                 </button>
               );
             })}
-          </div>
-        </details>
-      ) : null}
+        </div> : null}
+      </details>
     </div>
   );
+}
+
+const GROCERY_AISLES = [
+  { id: 'fresh', name: 'Groente & fruit', categories: ['groente', 'fruit'] },
+  { id: 'protein', name: 'Vlees & vis', categories: ['vlees_vis'] },
+  { id: 'dairy', name: 'Zuivel & eieren', categories: ['zuivel', 'eieren'] },
+  { id: 'bread', name: 'Brood & granen', categories: ['brood_granen'] },
+  { id: 'pantry', name: 'Voorraadkast', categories: ['houdbaar', 'smeersels', 'kruiden_olie'] },
+  { id: 'frozen', name: 'Diepvries', categories: ['diepvries'] },
+  { id: 'drinks', name: 'Drinken', categories: ['dranken'] },
+  { id: 'household', name: 'Huishouden', categories: ['huishouden'] },
+  { id: 'other', name: 'Overig', categories: [] },
+];
+const aisleFor = (item: ShoppingItem) => GROCERY_AISLES.find((aisle) => aisle.categories.includes(getIngredient(item.ingredientId)?.category ?? ''))?.id ?? 'other';
+const checkKey = (item: ShoppingItem) => JSON.stringify([item.ingredientId, item.lines.map(({ product, count }) => [product.productId, count]).sort()]);
+
+function GroceryChecklist({ items, shopping, scope, openProduct }: { items: ShoppingItem[]; shopping: ShoppingController; scope: string | null; openProduct: (detail: ProductDetailView) => void }) {
+  const sectionId = useId();
+  const headings = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [stored, setStored] = useState<{ checks: string[]; persistent: boolean }>(() => {
+    if (!scope || typeof window === 'undefined') return { checks: [], persistent: false };
+    try { const raw: unknown = JSON.parse(window.localStorage.getItem(scope) ?? '[]'); return { checks: Array.isArray(raw) ? raw.filter((value): value is string => typeof value === 'string' && value.length < 1000).slice(0, 1000) : [], persistent: true }; }
+    catch { return { checks: [], persistent: false }; }
+  });
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const checked = new Set(stored.checks);
+  const count = items.filter((item) => checked.has(checkKey(item))).length;
+  const toggle = (item: ShoppingItem) => {
+    const key = checkKey(item);
+    const next = new Set(stored.checks);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    let persistent = false;
+    if (scope) { try { window.localStorage.setItem(scope, JSON.stringify([...next].slice(-1000))); persistent = true; } catch { /* The checklist remains usable for this session. */ } }
+    setStored({ checks: [...next], persistent });
+    const aisle = aisleFor(item);
+    if (items.filter((entry) => aisleFor(entry) === aisle).every((entry) => next.has(checkKey(entry)))) {
+      setExpanded((current) => ({ ...current, [aisle]: false }));
+      window.requestAnimationFrame(() => headings.current[aisle]?.focus({ preventScroll: true }));
+    }
+  };
+  return <div className="grocery-checklist">
+    <div className="grocery-checklist-progress"><span aria-live="polite">{count} van {items.length} afgevinkt</span><span>{stored.persistent ? 'Op dit apparaat' : 'Voor deze sessie'}</span><div aria-hidden="true"><i style={{ width: `${items.length ? count / items.length * 100 : 0}%` }} /></div></div>
+    <p className="grocery-checklist-hint">Afvinken is je eigen checklist. Je mandje en bestelling staan daar los van.</p>
+    {!items.length ? <p className="grocery-empty">Er staan geen producten klaar om af te vinken. Bekijk hieronder wat nog aandacht nodig heeft.</p> : null}
+    {GROCERY_AISLES.map((aisle) => {
+      const entries = items.filter((item) => aisleFor(item) === aisle.id);
+      if (!entries.length) return null;
+      const completed = entries.every((item) => checked.has(checkKey(item)));
+      const open = expanded[aisle.id] ?? !completed;
+      return <section key={aisle.id} className={`grocery-aisle${completed ? ' is-complete' : ''}`} aria-label={aisle.name}>
+        <h3><button type="button" ref={(node) => { headings.current[aisle.id] = node; }} aria-expanded={open} aria-controls={`${sectionId}-${aisle.id}`} onClick={() => setExpanded((current) => ({ ...current, [aisle.id]: !open }))}><span>{aisle.name}</span><small>{completed ? <><Check size={14} aria-hidden="true" />Afgevinkt · {open ? 'sluiten' : 'bekijken'}</> : `${entries.filter((item) => checked.has(checkKey(item))).length}/${entries.length}`}</small></button></h3>
+        <div id={`${sectionId}-${aisle.id}`} hidden={!open}>{entries.map((item) => <ItemRow key={item.ingredientId} item={item} shopping={shopping} openProduct={openProduct} checked={checked.has(checkKey(item))} onCheck={() => toggle(item)} />)}</div>
+      </section>;
+    })}
+  </div>;
 }
 
 function cartFallback(line: CartLine): { group: keyof typeof SHOP_GROUPS; category?: string } {
@@ -190,18 +245,19 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
   }) ?? [];
   const selectedSlot = slots?.find((slot) => slot.isSelected) ?? null;
   const checkoutAvailable = Boolean(status?.checkout.available && plan?.source === 'picnic');
-  const steps = [
-    { label: 'Plan', done: Boolean(mealPlan) },
-    { label: 'Producten', done: Boolean(plan && planIsCurrent) },
-    { label: 'Mandje', done: Boolean(plan?.cartSyncedAt) },
-    { label: 'Bezorgmoment', done: Boolean(selectedSlot) },
-    { label: 'Bestellen', done: attempt?.status === 'confirmed' || data.shoppingStatus?.order?.status === 'handoff' },
-  ];
-  const currentStep = steps.findIndex((step) => !step.done);
+  const checklistScope = controller.account?.id && !shopping.signedOut && plan
+    ? `project75:grocery-checklist:v1:${encodeURIComponent(controller.account.id)}:${encodeURIComponent(plan.id)}` : null;
+  const cartReviewed = Boolean(plan && ((syncResult?.status === 'synced' && syncResult.plan.version === plan.version)
+    || (preview?.planVersion === plan.version && preview.diff.operations.length === 0)));
+  const showPanel = (id: string) => {
+    const element = document.getElementById(id);
+    element?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+    element?.focus({ preventScroll: true });
+  };
 
   if (!mealPlan) {
     return (
-      <section className="page p73">
+      <section className="page p73 p75-shopping">
         <header className="p73-title"><div><p className="p73-kicker">Boodschappen</p><h1>Eerst een plan</h1><p>De boodschappenlijst volgt uit je maaltijdplan.</p></div></header>
         <div className="p73-card"><div className="empty-p73"><ShoppingBasket size={34} /><h3>Nog geen maaltijden gepland</h3><p>Plan je maaltijden; daarna zoekt de app de juiste producten bij Picnic.</p><button type="button" className="p73-btn primary" onClick={() => navigate('plan', 'plan')}>Naar mijn voedingsplan</button></div></div>
       </section>
@@ -209,14 +265,13 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
   }
 
   return (
-    <section className="page p73">
-      <header className="p73-title">
+    <section className="page p73 p75-shopping">
+      <header className="p73-title grocery-heading">
         <div>
-          <p className="p73-kicker">Boodschappen</p>
-          <h1>{plan && planIsCurrent ? `${groups.buy.length} producten, ${euro(plan.totals.costCents)}` : 'Boodschappen voor je plan'}</h1>
-          <p>De app telt je ingrediënten op, zoekt echte Picnic-producten en kiest verpakkingen met zo min mogelijk verspilling. Jij keurt alles goed.</p>
+          <h1>Je boodschappen.</h1>
+          <p>{mealPlan.days} dagen op je menu · vanaf {shortDate(mealPlan.startDate)}{plan && planIsCurrent ? ` · ${groups.buy.length} producten` : ''}</p>
         </div>
-        <div className="shop-steps" aria-label="Stappen">{steps.map((step, index) => <span key={step.label} className={step.done ? 'done' : index === currentStep ? 'current' : ''}>{step.done ? <Check size={13} /> : `${index + 1}.`} {step.label}</span>)}</div>
+        <div className="grocery-connection"><span><i className={connected ? 'connected' : ''} />{plan?.source === 'demo' || status?.mode === 'mock' ? 'Voorbeeldlijst' : connected ? 'Verbonden met Picnic' : status ? 'Picnic niet verbonden' : 'Verbinding controleren…'}</span><button type="button" className="p73-btn ghost" onClick={() => navigate('settings', 'picnic')}>Picnic-instellingen <ArrowRight size={14} /></button></div>
       </header>
 
       {shopping.signedOut ? <Notice tone="warn" title="Niet ingelogd">Log in om producten te zoeken en je mandje te vullen. Je boodschappenlijst hieronder werkt ook zonder account.<br /><SignInLink /></Notice> : null}
@@ -224,17 +279,18 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
       {needsDemoChoice && !plan ? <Notice tone="info" title="Picnic nog niet gekoppeld">Koppel je account in Instellingen om echte producten en prijzen te zien, of bekijk eerst een demo.</Notice> : null}
       {status?.connection?.status === 'expired' ? <Notice tone="warn" title="Picnic-sessie verlopen">Log opnieuw in via Instellingen → Picnic.</Notice> : null}
       {error ? <Notice tone="bad" title="Dat lukte niet">{error}</Notice> : null}
+      {shopping.statusError ? <Notice tone="warn" title="Picnic is even niet bereikbaar">{shopping.statusError}<br /><button type="button" className="p73-btn ghost" onClick={() => void shopping.refreshStatus()}>Verbinding opnieuw controleren</button></Notice> : null}
 
       <div className="p73-grid">
         <div className="p73-span-8 p73-stack" style={{ gap: 18 }}>
-          <article className="p73-card">
+          <article className="p73-card grocery-list-card" aria-busy={busy === 'prepare' || busy === 'item'}>
             <div className="p73-card-head">
-              <div><h2>{plan && planIsCurrent ? 'Gevonden producten' : 'Jouw boodschappenlijst'}</h2><p>{requirements.length} ingrediënten voor {mealPlan.days} dagen{data.pantry.length ? ', voorraad al afgetrokken' : ''}.</p></div>
+              <div><h2>{plan && planIsCurrent ? 'Klaar om af te vinken' : 'Dit heb je nodig'}</h2><p>{plan && planIsCurrent ? plan.source === 'demo' ? 'Voorbeeldproducten en voorbeeldprijzen.' : `Productprijzen van Picnic · lijst bijgewerkt ${shortDate(plan.updatedAt)}.` : `${requirements.length} ingrediënten${data.pantry.length ? ', je voorraad is al afgetrokken' : ''}.`}</p></div>
               <div className="segmented" aria-label="Optimaliseren voor">
                 {(['balanced', 'cheapest'] as const).map((mode) => <button key={mode} type="button" className={(plan?.mode ?? 'balanced') === mode ? 'active' : ''} onClick={() => void shopping.prepare({ mode, demo: plan?.source === 'demo' })} disabled={!plan || busy != null}>{mode === 'balanced' ? 'Beste match' : 'Goedkoopst'}</button>)}
               </div>
             </div>
-            {plan?.source === 'demo' && planIsCurrent ? <div style={{ marginBottom: 12 }}><DemoBanner /></div> : null}
+            {plan?.source === 'demo' && planIsCurrent && status?.mode !== 'mock' ? <div style={{ marginBottom: 12 }}><DemoBanner /></div> : null}
 
             {!plan || !planIsCurrent ? (
               <>
@@ -242,7 +298,7 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
                   {requirements.map((requirement) => <li key={requirement.ingredientId}><span>{requirement.name}{requirement.staple && data.planningPreferences.staplesAtHome ? <span className="muted"> · basisvoorraad</span> : null}</span><span>{describeQuantity(requirement.netAmount, requirement.unit)}{requirement.pantryAmount > 0 ? ` (van ${describeQuantity(requirement.amount, requirement.unit)})` : ''}</span></li>)}
                 </ul>
                 <div className="p73-row">
-                  {!needsDemoChoice ? <button type="button" className="p73-btn primary" disabled={busy === 'prepare' || shopping.signedOut} onClick={() => void shopping.prepare()}>{busy === 'prepare' ? <Spinner /> : <Search size={16} />}Zoek boodschappen bij Picnic</button> : (
+                  {!needsDemoChoice ? <button type="button" className="p73-btn primary" disabled={busy != null || shopping.signedOut || !status} onClick={() => void shopping.prepare()}>{busy === 'prepare' ? <Spinner /> : <Search size={16} />}Zoek boodschappen bij Picnic</button> : (
                     <>
                       <button type="button" className="p73-btn primary" onClick={() => navigate('settings', 'picnic')}>Koppel Picnic</button>
                       <button type="button" className="p73-btn secondary" disabled={busy === 'prepare' || shopping.signedOut} onClick={() => void shopping.prepare({ demo: true })}>{busy === 'prepare' ? <Spinner /> : null}Bekijk demo</button>
@@ -253,10 +309,7 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
               </>
             ) : (
               <div className="shop-items">
-                {shopGroupEntries.map(([id, title]) => {
-                  const items = groups.buy.filter((item) => budgetCategory(item.ingredientId, getIngredient) === id);
-                  return items.length ? <section key={id} className={`shop-section shop-section--${id}`} aria-label={title}><h3>{title} <small>{items.length}</small></h3>{items.map((item) => <ItemRow key={item.ingredientId} item={item} shopping={shopping} openProduct={setDetailProduct} />)}</section> : null;
-                })}
+                <GroceryChecklist key={checklistScope ?? plan.id} items={groups.buy} shopping={shopping} scope={checklistScope} openProduct={setDetailProduct} />
                 {groups.problems.length ? <><h3 style={{ margin: '10px 0 2px' }}>Niet gevonden of niet leverbaar</h3>{groups.problems.map((item) => <ItemRow key={item.ingredientId} item={item} shopping={shopping} openProduct={setDetailProduct} />)}</> : null}
                 {groups.skipped.length ? <details><summary className="muted small" style={{ cursor: 'pointer' }}>Niet nodig om te kopen ({groups.skipped.length})</summary><div className="shop-items" style={{ marginTop: 8 }}>{groups.skipped.map((item) => <ItemRow key={item.ingredientId} item={item} shopping={shopping} openProduct={setDetailProduct} />)}</div></details> : null}
                 <div className="p73-row"><button type="button" className="p73-btn ghost small" onClick={() => void shopping.prepare({ demo: plan.source === 'demo' })} disabled={busy != null}><RefreshCw size={14} />Opnieuw zoeken</button><span className="muted small">Gezocht op {shortDate(plan.createdAt.slice(0, 10))} om {new Date(plan.createdAt).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' })}</span></div>
@@ -273,7 +326,7 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
                     <div className="meal-row__body">
                       <span className="meal-row__slot">{shortDate(suggestion.date)} · {suggestion.reason}</span>
                       <span className="meal-row__name">{suggestion.fromName} → {suggestion.toName}</span>
-                      <span className="meal-row__meta">{suggestion.costDeltaCents <= 0 ? `${euro(-suggestion.costDeltaCents)} goedkoper` : `${euro(suggestion.costDeltaCents)} duurder`} · {suggestion.wasteDeltaCents < 0 ? `${euro(-suggestion.wasteDeltaCents)} minder verspilling` : 'gelijke verspilling'} · dag {nlNumber(suggestion.dayKcal)} kcal / {nlNumber(suggestion.dayProtein)} g eiwit</span>
+                      <span className="meal-row__meta">{suggestion.costDeltaCents <= 0 ? `${euro(-suggestion.costDeltaCents)} goedkoper` : `${euro(suggestion.costDeltaCents)} duurder`} (schatting) · {suggestion.wasteDeltaCents < 0 ? `${euro(-suggestion.wasteDeltaCents)} minder verspilling` : 'gelijke verspilling'} · dag {nlNumber(suggestion.dayKcal)} kcal / {nlNumber(suggestion.dayProtein)} g eiwit</span>
                     </div>
                     <button type="button" className="p73-btn secondary small" onClick={() => applySwap(suggestion)}>Toepassen</button>
                   </div>
@@ -284,25 +337,25 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
           {swapApplied ? <Notice tone="good" title="Plan aangepast">Werk je boodschappenlijst bij om de nieuwe producten te zoeken.<br /><button type="button" className="p73-btn primary small" style={{ marginTop: 8 }} onClick={() => { setSwapApplied(false); void shopping.prepare({ demo: plan?.source === 'demo' }); }}>Lijst bijwerken</button></Notice> : null}
         </div>
 
-        <aside className="p73-span-4 p73-stack" style={{ gap: 18, alignContent: 'start' }}>
+        <aside className="p73-span-4 p73-stack grocery-tools" style={{ gap: 18, alignContent: 'start' }}>
           {plan && planIsCurrent ? (
             <article className="p73-card">
-              <h2>Overzicht</h2>
+              <h2>Wat je lijst kost</h2>
               <div className="totals-box" style={{ marginTop: 12 }}>
                 <div><span>Producten ({plan.totals.packageCount} verpakkingen)</span><span>{euro(plan.totals.costCents)}</span></div>
-                <div className="muted"><span>Waarvan je opeet in dit plan</span><span>{euro(plan.totals.consumedCostCents)}</span></div>
+                <div className="muted"><span>Voor de maaltijden in dit plan</span><span>{euro(plan.totals.consumedCostCents)}</span></div>
                 <div className="muted"><span>Blijft over (voorraad/restjes)</span><span>{euro(plan.totals.surplusCostCents)}</span></div>
-                {plan.budgetCents != null ? <div className={plan.totals.consumedCostCents > plan.budgetCents ? '' : 'muted'}><span>Budget voor {mealPlan.days} dagen (opgegeten)</span><span>{euro(plan.budgetCents)}</span></div> : null}
+                {plan.budgetCents != null ? <div className={plan.totals.consumedCostCents > plan.budgetCents ? '' : 'muted'}><span>Maaltijdbudget voor {mealPlan.days} dagen (verbruik)</span><span>{euro(plan.budgetCents)}</span></div> : null}
                 <div className="grand"><span>Totaal producten</span><span>{euro(plan.totals.costCents)}</span></div>
               </div>
-              {plan.budgetCents != null && plan.totals.consumedCostCents > plan.budgetCents ? <div style={{ marginTop: 10 }}><Notice tone="warn" title="Boven je budget">Wat je in dit plan opeet kost meer dan je budget. Kies “Goedkoopst” of pas een wissel toe.</Notice></div> : null}
+              {plan.budgetCents != null && plan.totals.consumedCostCents > plan.budgetCents ? <div style={{ marginTop: 10 }}><Notice tone="warn" title="Maaltijdverbruik boven je budget">Het aan deze maaltijden toegerekende verbruik kost meer dan je budget. Kies “Goedkoopst” of pas een wissel toe.</Notice></div> : null}
               {plan.totals.unavailableCount + plan.totals.noMatchCount > 0 ? <p className="muted small" style={{ margin: '10px 0 0' }}>{plan.totals.unavailableCount + plan.totals.noMatchCount} ingrediënt(en) zonder product. Kies een vervanger of koop elders.</p> : null}
               <p className="muted small" style={{ margin: '10px 0 0' }}>Bezorgkosten en statiegeld rekent Picnic in je mandje; je ziet het echte totaal vóór het bestellen.</p>
             </article>
           ) : null}
 
           {plan && planIsCurrent ? (
-            <article className="p73-card">
+            <article className="p73-card grocery-picnic-panel" id="grocery-picnic-panel" tabIndex={-1} aria-label="Picnic-mandje controleren">
               <div className="p73-card-head"><div><h2>Picnic-mandje</h2><p>Eerst zie je precies wat er verandert.</p></div><ShoppingBasket size={20} color="var(--muted)" /></div>
               <label className="switch" style={{ paddingTop: 0 }}><span>Tel wat al in je mandje ligt mee<p>Voorkomt dubbele producten.</p></span><input type="checkbox" checked={shopping.countExistingItems} onChange={(event) => shopping.setCountExistingItems(event.target.checked)} /></label>
               {!preview ? <button type="button" className="p73-btn secondary block" style={{ marginTop: 10 }} disabled={busy != null || shopping.signedOut} onClick={() => void shopping.loadPreview()}>{busy === 'preview' ? <Spinner /> : null}Bekijk wijzigingen</button> : (
@@ -341,8 +394,8 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
           ) : null}
 
           {plan && planIsCurrent && plan.cartSyncedAt ? (
-            <article className="p73-card">
-              <div className="p73-card-head"><div><h2>Bezorgmoment</h2><p>Echte beschikbaarheid van {plan.source === 'demo' ? 'de demo' : 'Picnic'}.</p></div><CalendarClock size={20} color="var(--muted)" /></div>
+            <article className="p73-card" id="grocery-delivery-panel" tabIndex={-1} aria-label="Bezorgmoment kiezen">
+              <div className="p73-card-head"><div><h2>Bezorgmoment</h2><p>{plan.source === 'demo' ? 'Voorbeeldtijdvakken; er wordt geen bezorging gereserveerd.' : 'Beschikbare bezorgmomenten bij Picnic.'}</p></div><CalendarClock size={20} color="var(--muted)" /></div>
               {!slots ? <button type="button" className="p73-btn secondary block" disabled={busy != null} onClick={() => void shopping.loadSlots()}>{busy === 'slots' ? <Spinner /> : null}Toon bezorgmomenten</button> : (
                 <div className="slot-grid">
                   {slots.slice(0, 12).map((slot) => {
@@ -356,7 +409,7 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
           ) : null}
 
           {plan && planIsCurrent && plan.cartSyncedAt ? (
-            <article className="p73-card">
+            <article className="p73-card" id="grocery-order-panel" tabIndex={-1} aria-label="Bestelling afronden">
               <div className="p73-card-head"><div><h2>Bestellen</h2><p>{checkoutAvailable ? 'Direct bestellen staat aan.' : 'Rond je bestelling af in de Picnic-app.'}</p></div><ShieldCheck size={20} color="var(--muted)" /></div>
               {attempt?.status === 'confirmed' ? <Notice tone="good" title="Bestelling bevestigd door Picnic">Bestelnummer {attempt.orderId}. Je vindt de bestelling ook in de Picnic-app.</Notice>
                 : attempt && (attempt.status === 'payment_pending' || attempt.status === 'confirming') ? <Notice tone="info" title="Wacht op betaling">Rond de betaling af bij je bank. Daarna bevestigt de app de bestelling bij Picnic.<br /><button type="button" className="p73-btn secondary small" style={{ marginTop: 8 }} onClick={() => void shopping.pollAttempt(attempt.attemptId)}>Status controleren</button> <button type="button" className="p73-btn ghost small" style={{ marginTop: 8 }} onClick={() => void shopping.cancelAttempt(attempt.attemptId)}>Annuleren</button></Notice>
@@ -378,8 +431,8 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
                 <div className="p73-stack" style={{ marginTop: 10 }}>
                   {plan.source === 'demo' ? <Notice tone="info" title="Demo">In demo-modus wordt er nooit besteld.</Notice> : null}
                   <a className="p73-btn primary block" href={PICNIC_APP_URL} target="_blank" rel="noreferrer" onClick={shopping.markHandoff}><ExternalLink size={16} />Rond af in de Picnic-app</a>
-                  <p className="muted small" style={{ margin: 0 }}>Je mandje staat klaar in je Picnic-account. Let op: dit is nog <strong>geen</strong> bestelling. Je bestelt pas als je in de Picnic-app afrekent.</p>
-                  {live && connected ? <button type="button" className="p73-btn ghost small" onClick={() => navigate('settings', 'picnic')}>Direct bestellen inschakelen <ArrowRight size={13} /></button> : null}
+                  <p className="muted small" style={{ margin: 0 }}>{plan.source === 'demo' ? <>Dit is een voorbeeldmandje, niet je echte Picnic-mandje. De link opent Picnic; je voorbeeldproducten worden daar niet toegevoegd.</> : <>Je mandje is bijgewerkt in je Picnic-account. Dit is nog <strong>geen</strong> bestelling. Je bestelt pas als je in de Picnic-app afrekent.</>}</p>
+                  {live && connected ? <button type="button" className="p73-btn ghost small" onClick={() => navigate('settings', 'picnic')}>Picnic-voorkeuren <ArrowRight size={13} /></button> : null}
                 </div>
               ) : null}
             </article>
@@ -398,6 +451,16 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
             </article>
           ) : null}
         </aside>
+      </div>
+      <div className="grocery-mobile-action" aria-label="Volgende boodschappenstap">
+        <div><span>{plan && planIsCurrent ? plan.source === 'demo' ? cartReviewed && cartTotal != null ? 'Voorbeeldmandje' : 'Voorbeeldprijs producten' : cartReviewed && cartTotal != null ? 'Volgens je Picnic-mandje' : 'Producten op je lijst' : 'Voor je maaltijdplan'}</span><strong>{plan && planIsCurrent ? euro(cartReviewed && cartTotal != null ? cartTotal : plan.totals.costCents) : `${mealPlan.days} dagen`}</strong></div>
+        {shopping.signedOut ? <SignInLink /> : needsDemoChoice && !plan ? <button type="button" className="p73-btn primary" onClick={() => navigate('settings', 'picnic')}>Koppel Picnic</button>
+          : !plan || !planIsCurrent || swapApplied ? <button type="button" className="p73-btn primary" disabled={busy != null || !status} onClick={() => { setSwapApplied(false); void shopping.prepare({ demo: plan?.source === 'demo' }); }}>{busy === 'prepare' ? <Spinner /> : <Search size={16} />}Lijst bijwerken</button>
+          : cartReviewed && !checkoutAvailable ? <a className="p73-btn primary" href={PICNIC_APP_URL} target="_blank" rel="noreferrer" onClick={shopping.markHandoff}><ExternalLink size={16} />Open Picnic</a>
+          : cartReviewed && !selectedSlot && plan.cartSyncedAt ? <button type="button" className="p73-btn primary" disabled={busy != null} onClick={() => { showPanel('grocery-delivery-panel'); if (!slots) void shopping.loadSlots(); }}>Kies bezorgmoment</button>
+          : cartReviewed ? <button type="button" className="p73-btn primary" onClick={() => showPanel(plan.cartSyncedAt ? 'grocery-order-panel' : 'grocery-picnic-panel')}>Naar je bestelling</button>
+          : <button type="button" className="p73-btn primary" disabled={busy != null} onClick={() => { showPanel('grocery-picnic-panel'); if (!preview) void shopping.loadPreview(); }}>{busy === 'preview' || busy === 'sync' ? <Spinner /> : <ShoppingBasket size={16} />}{preview ? 'Bekijk wijzigingen' : 'Controleer mandje'}</button>}
+        {error ? <p className="grocery-action-error">{error}</p> : null}
       </div>
       {detailProduct ? <ProductDialog product={detailProduct} close={() => setDetailProduct(null)} /> : null}
     </section>

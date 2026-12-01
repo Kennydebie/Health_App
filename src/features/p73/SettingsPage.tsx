@@ -5,13 +5,13 @@ import type { ShoppingController } from '../../state/useShopping';
 import { PageSkeleton } from '../../components/Visuals';
 import { toDateKey } from '../../lib/date';
 import { ingredients } from '../../data/project73/ingredients';
-import { acceptSuggestedTargets, updateMetabolicSettings, updatePlanningPreferences, updateProfileAndRecalculate, upsertPantryItem } from '../../lib/project73/actions';
+import { acceptSuggestedTargets, updateMetabolicSettings, updateProfileAndRecalculate, upsertPantryItem } from '../../lib/project73/actions';
 import { targetRecommendation, currentWeightKg } from '../../lib/project73/selectors';
 import { ACTIVITY_LEVELS } from '../../lib/project73/metabolism';
 import { api, friendlyError } from '../../lib/project73/api';
 import { kg, longDate, nlNumber } from '../../lib/project73/format';
 import { LOCAL_DATA_KEY, LOCAL_MIGRATION_BACKUP_KEY, LOCAL_MIGRATION_VERIFIED_KEY } from '../../repository/project75Repository';
-import type { Allergen, DietTag, PlanningPreferences } from '../../types/project73';
+import { FoodPreferences } from './FoodPreferences';
 import { Notice, SignInLink, Spinner, Stat } from './ui';
 
 const ProfilePage = lazy(() => import('../ProfilePage').then((module) => ({ default: module.ProfilePage })));
@@ -26,13 +26,6 @@ const TABS = [
   { id: 'data', label: 'Mijn gegevens' },
 ];
 
-const ALLERGENS: Array<[Allergen, string]> = [['gluten', 'Gluten'], ['melk', 'Melk'], ['lactose', 'Lactose'], ['ei', 'Ei'], ['vis', 'Vis'], ['schaaldieren', 'Schaaldieren'], ['pinda', "Pinda's"], ['noten', 'Noten'], ['soja', 'Soja'], ['sesam', 'Sesam'], ['selderij', 'Selderij'], ['mosterd', 'Mosterd']];
-const DIET_PRESETS: Array<{ label: string; tags: DietTag[] }> = [
-  { label: 'Geen varkensvlees', tags: ['varken'] },
-  { label: 'Geen rundvlees', tags: ['rund'] },
-  { label: 'Pescotarisch', tags: ['vlees', 'gevogelte', 'rund', 'varken'] },
-  { label: 'Vegetarisch', tags: ['vlees', 'gevogelte', 'rund', 'varken', 'vis'] },
-];
 
 type NumberFieldProps = { label: string; value: number | null; onCommit: (value: number | null) => void; min: number; max: number; step?: number; suffix?: string; placeholder?: string };
 
@@ -119,44 +112,7 @@ function ProfileTab({ controller }: { controller: AppController }) {
   );
 }
 
-function FoodTab({ controller }: { controller: AppController }) {
-  const prefs = controller.data.planningPreferences;
-  const set = (changes: Partial<PlanningPreferences>) => controller.apply(updatePlanningPreferences(changes));
-  const toggle = <T,>(list: T[], value: T) => list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
-  const presetActive = (tags: DietTag[]) => tags.every((tag) => prefs.dietaryRestrictions.includes(tag));
-  return (
-    <div className="p73-grid">
-      <article className="p73-card p73-span-6">
-        <h2>Planning</h2>
-        <div className="p73-fields" style={{ marginTop: 14 }}>
-          <label className="p73-field">Standaard plannen voor<select value={prefs.horizonDays} onChange={(event) => set({ horizonDays: Number(event.target.value) })}>{[1, 2, 3, 4, 5, 6, 7].map((days) => <option key={days} value={days}>{days} {days === 1 ? 'dag' : 'dagen'}</option>)}</select></label>
-          <label className="p73-field">Max. bereidingstijd<select value={prefs.maxPrepMinutes} onChange={(event) => set({ maxPrepMinutes: Number(event.target.value) })}>{[10, 15, 20, 30, 45].map((minutes) => <option key={minutes} value={minutes}>{minutes} minuten actief</option>)}</select></label>
-          <label className="p73-field">Tussendoortjes per dag<select value={prefs.snacksPerDay} onChange={(event) => set({ snacksPerDay: Number(event.target.value) as 0 | 1 | 2 })}>{[0, 1, 2].map((count) => <option key={count} value={count}>{count}</option>)}</select></label>
-          <NumberField label="Boodschappenbudget per week" suffix="€" value={prefs.weeklyGroceryBudgetEur} min={10} max={500} onCommit={(value) => set({ weeklyGroceryBudgetEur: value })} placeholder="geen" />
-          <label className="p73-field">Huishouden<select value={prefs.household} onChange={(event) => set({ household: Number(event.target.value) })}><option value={1}>1 persoon</option></select></label>
-          <label className="p73-field">Weergave<select value={prefs.theme} onChange={(event) => set({ theme: event.target.value as PlanningPreferences['theme'] })}><option value="system">Zoals mijn apparaat</option><option value="light">Licht</option><option value="dark">Donker</option></select></label>
-        </div>
-        <div style={{ marginTop: 10 }}>
-          <label className="switch"><span>Restjes inplannen<p>Kook ’s avonds een extra portie en eet die de volgende dag als lunch.</p></span><input type="checkbox" checked={prefs.allowLeftovers} onChange={(event) => set({ allowLeftovers: event.target.checked })} /></label>
-          <label className="switch"><span>Basisvoorraad in huis<p>Olie, zout, peper, sojasaus, knoflook en gedroogde kruiden worden niet besteld.</p></span><input type="checkbox" checked={prefs.staplesAtHome} onChange={(event) => set({ staplesAtHome: event.target.checked })} /></label>
-        </div>
-      </article>
-      <article className="p73-card p73-span-6">
-        <h2>Allergenen en dieet</h2>
-        <p className="muted small" style={{ margin: '6px 0 12px' }}>Er wordt niets aangenomen. Wat je hier kiest wordt uitgesloten bij recepten én gecontroleerd op het Picnic-etiket.</p>
-        <h3>Allergenen</h3>
-        <div className="chip-set" style={{ margin: '8px 0 14px' }}>{ALLERGENS.map(([key, label]) => <button key={key} type="button" className={`chip-toggle${prefs.allergens.includes(key) ? ' on' : ''}`} aria-pressed={prefs.allergens.includes(key)} onClick={() => set({ allergens: toggle(prefs.allergens, key) })}>{label}</button>)}</div>
-        <h3>Dieet</h3>
-        <div className="chip-set" style={{ margin: '8px 0 14px' }}>{DIET_PRESETS.map((preset) => <button key={preset.label} type="button" className={`chip-toggle${presetActive(preset.tags) ? ' on' : ''}`} aria-pressed={presetActive(preset.tags)} onClick={() => set({ dietaryRestrictions: presetActive(preset.tags) ? prefs.dietaryRestrictions.filter((tag) => !preset.tags.includes(tag)) : [...new Set([...prefs.dietaryRestrictions, ...preset.tags])] })}>{preset.label}</button>)}</div>
-        <h3>Liever niet</h3>
-        <div className="chip-set" style={{ margin: '8px 0 0' }}>{ingredients.filter((ingredient) => !ingredient.staple).map((ingredient) => <button key={ingredient.id} type="button" className={`chip-toggle${prefs.dislikedIngredientIds.includes(ingredient.id) ? ' on' : ''}`} aria-pressed={prefs.dislikedIngredientIds.includes(ingredient.id)} onClick={() => set({ dislikedIngredientIds: toggle(prefs.dislikedIngredientIds, ingredient.id) })}>{ingredient.name}</button>)}</div>
-        <hr className="p73-divider" />
-        <h3>Favoriete producten</h3>
-        <p className="muted small" style={{ margin: '6px 0 0' }}>{prefs.preferredFoods.join(' · ')}</p>
-      </article>
-    </div>
-  );
-}
+function FoodTab({ controller }: { controller: AppController }) { return <FoodPreferences controller={controller} />; }
 
 function PantryTab({ controller }: { controller: AppController }) {
   const { pantry } = controller.data;

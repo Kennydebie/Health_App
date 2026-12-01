@@ -17,6 +17,8 @@ import { EatenControls } from './MealRow';
 import { replacePlannerMeal } from '../../lib/foodPlanner/actions';
 import { plannerState } from '../../lib/foodPlanner/cycle';
 import type { AppData } from '../../types/models';
+import { RecipeDetails } from './RecipeDetails';
+import './foodPlannerVisual.css';
 
 /** Meals of a Food Planner cycle are replaced by the cycle engine (variety, budget, signals). */
 function isCycleMeal(data: AppData, mealId: string) {
@@ -40,7 +42,7 @@ function availabilityFor(shopping: ShoppingController, ingredientId: string) {
   return { tone: 'warn', label: 'Geen match' };
 }
 
-function MealCard({ meal, controller, shopping, onChoose }: { meal: PlannedMeal; controller: AppController; shopping: ShoppingController; onChoose: () => void }) {
+function MealCard({ meal, controller, shopping, onChoose, onOpen }: { meal: PlannedMeal; controller: AppController; shopping: ShoppingController; onChoose: () => void; onOpen: () => void }) {
   const { data } = controller;
   const today = toDateKey();
   const details = mealDetails(data, meal);
@@ -50,15 +52,15 @@ function MealCard({ meal, controller, shopping, onChoose }: { meal: PlannedMeal;
   const editable = meal.status === 'planned';
   const leftover = Boolean(meal.leftoverOfMealId);
   return (
-    <article className="meal-card fade-in">
+    <article className="meal-card p75-manual-meal">
       <div className="meal-card__top">
-        <PlannerImage recipe={{ ...recipe, slots: [meal.slot] }} className="food-image" />
+        <button type="button" className="p75-manual-photo" onClick={onOpen} aria-label={`Bekijk recept: ${recipe.name}`}><PlannerImage recipe={{ ...recipe, slots: [meal.slot] }} className="food-image" /></button>
         <div style={{ minWidth: 0 }}>
           <div className="p73-row between">
             <span className="meal-row__slot">{SLOT_LABELS[meal.slot]}{leftover ? ' · restje van gisteren' : ''}</span>
             <button type="button" className="p73-btn ghost small icon" aria-pressed={favorite} aria-label={favorite ? 'Verwijder uit favorieten' : 'Bewaar als favoriet'} onClick={() => controller.apply(toggleFavoriteRecipe(recipe.id))}><Heart size={16} fill={favorite ? 'currentColor' : 'none'} color={favorite ? 'var(--favorite)' : undefined} /></button>
           </div>
-          <h3>{recipe.name}</h3>
+          <button type="button" className="fp-recipe-title-button" onClick={onOpen}><h3>{recipe.name}</h3></button>
           <div className="macro-line">
             <span><b>{nlNumber(nutrition.totals.kcal)}</b> kcal</span>
             <span><b>{nlNumber(nutrition.totals.protein)}</b> g eiwit</span>
@@ -86,7 +88,7 @@ function MealCard({ meal, controller, shopping, onChoose }: { meal: PlannedMeal;
         <EatenControls meal={meal} controller={controller} />
       </div>
       <details>
-        <summary>Ingrediënten en bereiding</summary>
+        <summary>Ingrediënten, producten en bereiding</summary>
         <ul className="ingredient-list">
           {nutrition.ingredients.map((item) => {
             const availability = availabilityFor(shopping, item.ingredient.id);
@@ -143,6 +145,9 @@ export function MealPlanPage({ controller, shopping, navigate, tab, setTab }: { 
   const [selected, setSelected] = useState<string | null>(null);
   const [horizon, setHorizon] = useState<3 | 7>(data.planningPreferences.horizonDays >= 7 ? 7 : 3);
   const [picker, setPicker] = useState<{ mealId: string | null; slot: MealSlot } | null>(null);
+  const [detailMealId, setDetailMealId] = useState<string | null>(null);
+  const detailMeal = data.mealPlans.flatMap((item) => item.meals).find((meal) => meal.id === detailMealId);
+  const detailRecipe = detailMeal ? mealDetails(data, detailMeal)?.recipe : null;
   const day = selected && dates.includes(selected) ? selected : dates.includes(today) ? today : dates[0] ?? today;
   const meals = mealsOn(data, day);
   const totals = plannedDayTotals(data, day);
@@ -164,11 +169,11 @@ export function MealPlanPage({ controller, shopping, navigate, tab, setTab }: { 
   }
 
   return (
-    <section className="page p73">
+    <section className="page p73 p75-manual-plan">
       <header className="p73-title">
         <div>
-          <p className="p73-kicker">Mijn voedingsplan</p>
-          <h1>{plan ? `${dates.length} dagen, klaar om te koken` : 'Plan je eten in één klik'}</h1>
+          <p className="p73-kicker">Zelf aan het roer</p>
+          <h1>{plan ? 'Maak het jouw menu.' : 'Stel je eigen menu samen.'}</h1>
           <p>Elke dag rond {nlNumber(data.profile.calorieTarget)} kcal en {data.profile.proteinTarget} g eiwit, met simpele recepten van maximaal {data.planningPreferences.maxPrepMinutes} minuten.</p>
         </div>
         <div className="p73-row">
@@ -193,7 +198,7 @@ export function MealPlanPage({ controller, shopping, navigate, tab, setTab }: { 
 
           <div className="p73-grid">
             <div className="p73-span-8 p73-stack" style={{ gap: 12 }}>
-              {meals.map((meal) => <MealCard key={meal.id} meal={meal} controller={controller} shopping={shopping} onChoose={() => setPicker({ mealId: meal.id, slot: meal.slot })} />)}
+              {meals.map((meal) => <MealCard key={meal.id} meal={meal} controller={controller} shopping={shopping} onChoose={() => setPicker({ mealId: meal.id, slot: meal.slot })} onOpen={() => setDetailMealId(meal.id)} />)}
               <div className="p73-row">
                 <button type="button" className="p73-btn secondary" onClick={() => controller.apply(regeneratePlanDay(plan.id, day, today))}><RefreshCw size={15} />Hele dag opnieuw</button>
                 <button type="button" className="p73-btn ghost" onClick={() => setPicker({ mealId: null, slot: 'snack' })}>+ Tussendoortje toevoegen</button>
@@ -226,6 +231,7 @@ export function MealPlanPage({ controller, shopping, navigate, tab, setTab }: { 
         if (picker.mealId) controller.apply(replacePlannedMeal(picker.mealId, today, recipeId));
         else controller.apply(reuseRecipe(recipeId, day, picker.slot, today));
       }} /> : null}
+      {detailMeal && detailRecipe ? <RecipeDetails key={`${detailMeal.id}_${detailRecipe.id}`} recipe={detailRecipe} meal={detailMeal} controller={controller} onClose={() => setDetailMealId(null)} /> : null}
     </section>
   );
 }
