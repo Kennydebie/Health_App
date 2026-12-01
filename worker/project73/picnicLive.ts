@@ -165,6 +165,24 @@ export function createLiveAdapter(options: LiveOptions): PicnicAdapter {
     async setDeliverySlot(slotId) {
       await guard(() => client.cart.setDeliverySlot(slotId));
     },
+    async readCompletedPurchases() {
+      // delivery.getDeliverySummaries / getDelivery are picnic-api's order history (read-only).
+      const summaries = await withReadRetry(() => client.delivery.getDeliverySummaries(['COMPLETED']));
+      const purchases = [];
+      for (const summary of summaries.filter((item) => item.status === 'COMPLETED').slice(0, 6)) {
+        const delivery = await withReadRetry(() => client.delivery.getDelivery(summary.id));
+        if (delivery.status !== 'COMPLETED') continue;
+        for (const order of delivery.orders.filter((item) => item.status === 'COMPLETED')) {
+          purchases.push({
+            id: order.id,
+            deliveryId: delivery.id,
+            deliveredAt: delivery.windowEnd ?? order.creationTime,
+            lines: order.items.map((item) => ({ productId: item.productId, name: item.name, count: item.quantity, unitQuantity: item.unitQuantity })),
+          });
+        }
+      }
+      return purchases;
+    },
     async startCheckout(mts) {
       const result = await guard(() => client.checkout.startCheckout({ mts }));
       return { orderId: result.order_id, totalCents: result.total_price, expiresAt: result.transaction_expiry ?? null };

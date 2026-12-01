@@ -1,23 +1,26 @@
-import { getIngredient } from '../../src/data/project73/ingredients';
+import { allIngredients, getIngredient } from '../../src/data/project73/ingredients';
 import { mergeAppData } from '../../src/lib/appDataIntegrity';
 import { budgetMessage, budgetSummary, budgetCategory } from '../../src/lib/foodPlanner/budget';
-import { createCycle, cycleRequirements, plannerState, withPlanner } from '../../src/lib/foodPlanner/cycle';
+import { createCycle, cycleRequirements, plannerInput, plannerState, withPlanner } from '../../src/lib/foodPlanner/cycle';
+import { syncHistory } from '../../src/lib/foodPlanner/history';
 import { shiftPlan } from '../../src/lib/foodPlanner/cyclePlanner';
 import { formatSlot, proposalFromSlot, proposeDelivery } from '../../src/lib/foodPlanner/delivery';
-import { recordPurchases, recordUsage } from '../../src/lib/foodPlanner/inventory';
+import { recordPurchases, recordUsage, upsertInventory } from '../../src/lib/foodPlanner/inventory';
 import { learnFromSignal } from '../../src/lib/foodPlanner/preferences';
 import { amsterdamDate, decideRun } from '../../src/lib/foodPlanner/schedule';
 import { normalizeFoodPlanner } from '../../src/lib/foodPlanner/state';
-import { shoppingTotals } from '../../src/lib/project73/grocery';
-import { allRecipes } from '../../src/lib/project73/selectors';
+import { isAcceptableProduct, shoppingTotals } from '../../src/lib/project73/grocery';
+import { packageCoverage, parsePackageSize } from '../../src/lib/project73/units';
+import { allRecipes, nutritionOverrides } from '../../src/lib/project73/selectors';
 import { APP_DATA_VERSION, restoreGoal75, withProject73Fields } from '../../src/lib/project73/upgrade';
 import type { FoodPlannerState, ImplicitSignal, PlanningCycle, PlanningRunLog } from '../../src/types/foodPlanner';
 import type { AppData } from '../../src/types/models';
 import type { MealPlan } from '../../src/types/project73';
-import type { CartSnapshot, IngredientRequirement, ShoppingItem, ShoppingPlan } from '../../src/types/shopping';
+import type { CartSnapshot, CompletedPurchase, IngredientRequirement, ShoppingItem, ShoppingPlan } from '../../src/types/shopping';
 import { DataConflictError, readUserData, writeUserData, type D1Database, type StoredSnapshot } from '../dataStore';
 import type { AssistantEnv } from './assistant';
 import { mapWithConcurrency } from './http';
+import { bestBudgetSwap, MAX_BUDGET_SWAPS, swapCandidates } from '../../src/lib/foodPlanner/budgetSwap';
 import { PicnicIntegrationError, type PicnicAdapter } from './picnicAdapter';
 import { discoverRecipes } from './recipeDiscovery';
 import { applyCartPlan, itemForRequirement, markExpiredOnAuthError, picnicMode, resolveAdapter, type Project73Deps, type Project73Env, type ResolvedAdapter } from './routes';
@@ -90,6 +93,8 @@ interface CartStepInput {
   sameCycle: boolean;
   autoCart: boolean;
   now: string;
+  /** Budget fixer: proposes a cheaper dinner for the priced list (new requirements + a note), or null. */
+  optimize?: (items: ShoppingItem[], price: (requirements: IngredientRequirement[]) => Promise<ShoppingItem[]>) => Promise<{ requirements: IngredientRequirement[]; note: string; accept: () => void } | null>;
 }
 
 function itemProductIds(item: ShoppingItem) {
@@ -106,21 +111,40 @@ export async function buildAndSyncCart(input: CartStepInput): Promise<CartStepRe
   const notes: string[] = [];
   const match = (requirement: IngredientRequirement, mode: 'balanced' | 'cheapest') => itemForRequirement(env, userId, adapter, requirement, { mode, staplesAtHome: true, allergens });
 
-  let items = await mapWithConcurrency(input.requirements, 3, (requirement) => match(requirement, 'balanced'));
-  // Budget: re-pick food and drinks with the cheapest fitting packages when the list is over budget.
-  let summary = budgetSummary({ items, source: adapter.source }, getIngredient, settings.foodBudgetCents);
-  if (summary.overBudgetCents > 0) {
-    const byId = new Map(input.requirements.map((requirement) => [requirement.ingredientId, requirement]));
-    items = await mapWithConcurrency(items, 3, async (item) => {
-      const requirement = byId.get(item.ingredientId);
-      if (!requirement || item.status !== 'matched' || budgetCategory(item.ingredientId, getIngredient) === 'household') return item;
-      const cheaper = await match(requirement, 'cheapest');
-      return cheaper.status === 'matched' && cheaper.costCents < item.costCents ? cheaper : item;
-    });
-    const before = summary.foodAndDrinksCents;
-    summary = budgetSummary({ items, source: adapter.source }, getIngredient, settings.foodBudgetCents);
-    if (summary.foodAndDrinksCents < before) notes.push(`Goedkopere verpakkingen gekozen om dichter bij je budget te blijven (−€${((before - summary.foodAndDrinksCents) / 100).toFixed(2)}).`);
+  const euros = (cents: number) => `€${(cents / 100).toFixed(2).replace('.', ',')}`;
+  // Prices a list: balanced packages first; over budget, food and drinks are re-picked cheapest.
+  const priceList = async (requirements: IngredientRequirement[]) => {
+    let priced = await mapWithConcurrency(requirements, 3, (requirement) => match(requirement, 'balanced'));
+    let summary = budgetSummary({ items: priced, source: adapter.source }, getIngredient, settings.foodBudgetCents);
+    let saved = 0;
+    if (summary.overBudgetCents > 0) {
+      const byId = new Map(requirements.map((requirement) => [requirement.ingredientId, requirement]));
+      priced = await mapWithConcurrency(priced, 3, async (item) => {
+        const requirement = byId.get(item.ingredientId);
+        if (!requirement || item.status !== 'matched' || budgetCategory(item.ingredientId, getIngredient) === 'household') return item;
+        const cheaper = await match(requirement, 'cheapest');
+        return cheaper.status === 'matched' && cheaper.costCents < item.costCents ? cheaper : item;
+      });
+      const before = summary.foodAndDrinksCents;
+      summary = budgetSummary({ items: priced, source: adapter.source }, getIngredient, settings.foodBudgetCents);
+      saved = before - summary.foodAndDrinksCents;
+    }
+    return { items: priced, summary, saved };
+  };
+
+  let priced = await priceList(input.requirements);
+  if (priced.saved > 0) notes.push(`Goedkopere verpakkingen gekozen om dichter bij je budget te blijven (−${euros(priced.saved)}).`);
+  // Still over budget: at most two cheaper dinner swaps, each followed by a fresh price check.
+  for (let swap = 0; swap < MAX_BUDGET_SWAPS && priced.summary.overBudgetCents > 0 && input.optimize; swap += 1) {
+    const proposal = await input.optimize(priced.items, (requirements) => mapWithConcurrency(requirements, 3, (requirement) => match(requirement, 'cheapest')));
+    if (!proposal) break;
+    const repriced = await priceList(proposal.requirements);
+    if (repriced.summary.foodAndDrinksCents >= priced.summary.foodAndDrinksCents) break;
+    proposal.accept();
+    notes.push(`${proposal.note} Dat scheelt ${euros(priced.summary.foodAndDrinksCents - repriced.summary.foodAndDrinksCents)}.`);
+    priced = repriced;
   }
+  let items = priced.items;
 
   // Keep the user's own choices from the previous version of this cycle's list.
   if (previous && input.sameCycle) {
@@ -199,10 +223,53 @@ export async function buildAndSyncCart(input: CartStepInput): Promise<CartStepRe
 
 // ── Purchases of the previous cycle ────────────────────────────────────────
 
+/** Only recent deliveries are booked into the stock; older ones say little about what is left. */
+const PURCHASE_IMPORT_DAYS = 21;
+
 /**
- * Picnic offers no order-history call in this connector, so a purchase is inferred: the previous
- * cycle's cart was filled by the app and none of those units are in the cart any more (the order
- * was placed and delivered). Those products are then recorded as bought (status "aanwezig").
+ * Books completed Picnic orders (from the delivery history) into the inventory. Each order is
+ * imported once. A product is linked to an ingredient through the app's own shopping plans
+ * (exact product id) or, failing that, only when exactly one ingredient accepts its name;
+ * ambiguous products never create stock.
+ */
+export function importCompletedPurchases(state: FoodPlannerState, purchases: CompletedPurchase[], plans: ShoppingPlan[], now: string): { state: FoodPlannerState; imported: number } {
+  const seen = new Set(state.importedPurchaseIds);
+  const byProduct = new Map<string, string>();
+  for (const plan of plans) for (const item of plan.items) for (const line of item.lines) byProduct.set(line.product.productId, item.ingredientId);
+  const since = Date.parse(now) - PURCHASE_IMPORT_DAYS * 86_400_000;
+  let inventory = state.inventory;
+  const importedIds: string[] = [];
+  const latestDelivery = new Map<string, string>();
+  for (const purchase of [...purchases].sort((a, b) => a.deliveredAt.localeCompare(b.deliveredAt))) {
+    if (seen.has(purchase.id) || Date.parse(purchase.deliveredAt) < since || Date.parse(purchase.deliveredAt) > Date.parse(now)) continue;
+    for (const line of purchase.lines) {
+      if (line.count <= 0) continue;
+      let ingredientId = byProduct.get(line.productId);
+      if (!ingredientId) {
+        const candidates = allIngredients.filter((ingredient) => isAcceptableProduct(ingredient, { name: line.name, brand: null }));
+        if (candidates.length !== 1) continue;
+        ingredientId = candidates[0].id;
+      }
+      const ingredient = getIngredient(ingredientId);
+      if (!ingredient) continue;
+      const pkg = parsePackageSize(line.unitQuantity);
+      const coverage = pkg ? packageCoverage(pkg, ingredient) : null;
+      inventory = upsertInventory(inventory, ingredientId, ingredient, 'purchase', purchase.deliveredAt, coverage == null ? {} : { amount: coverage * line.count, usedSince: 0 });
+      latestDelivery.set(ingredientId, purchase.deliveredAt);
+    }
+    importedIds.push(purchase.id);
+  }
+  if (!importedIds.length) return { state, imported: 0 };
+  const newest = [...latestDelivery.values()].sort().at(-1) ?? now;
+  // Cycles whose cart was synced before the newest delivery are now bought.
+  const cycles = state.cycles.map((cycle) => !cycle.purchasesRecorded && cycle.cartSyncedAt && cycle.cartSyncedAt <= newest ? { ...cycle, purchasesRecorded: true, status: 'completed' as const, updatedAt: now } : cycle);
+  return { state: { ...state, inventory, cycles, importedPurchaseIds: [...state.importedPurchaseIds, ...importedIds] }, imported: importedIds.length };
+}
+
+/**
+ * Fallback for an adapter without order history: the previous cycle's cart was filled by the app
+ * and none of those units are in the cart any more (the order was placed and delivered). Those
+ * products are then recorded as bought (status "aanwezig").
  */
 export function inferPurchases(state: FoodPlannerState, previousCycle: PlanningCycle | undefined, previousShopping: ShoppingPlan | null, cart: CartSnapshot | null, today: string, now: string): FoodPlannerState {
   if (!previousCycle || previousCycle.purchasesRecorded || !previousShopping || !cart || !previousCycle.cartSyncedAt) return state;
@@ -305,13 +372,21 @@ export async function runPlanner(env: PlannerEnv, deps: Project73Deps, userId: s
       deliveryNote = 'Bezorgmomenten konden niet worden opgehaald.';
     }
 
-    // Purchases of the previous cycle (inferred from an emptied cart).
+    // Purchases: completed Picnic orders from the order history; an emptied cart as fallback.
     const previousCycle = [...state.cycles].filter((cycle) => cycle.startDate < cycleStart).sort((a, b) => b.startDate.localeCompare(a.startDate))[0];
     const previousShopping = previousCycle?.shoppingPlanId ? await store.getShoppingPlan(db, userId, previousCycle.shoppingPlanId) : null;
     let baseState = state;
     if (!resolved.demo || picnicMode(env) === 'mock') {
-      const cart = await adapter.getCart().catch(() => null);
-      baseState = inferPurchases(state, previousCycle, previousShopping, cart, today, now);
+      const purchases = adapter.readCompletedPurchases ? await adapter.readCompletedPurchases().catch(async (error) => { await markExpiredOnAuthError(env, userId, error); return null; }) : null;
+      if (purchases) {
+        const recentPlans = (await Promise.all(state.cycles.slice(-4).map((cycle) => cycle.shoppingPlanId ? store.getShoppingPlan(db, userId, cycle.shoppingPlanId) : null))).filter((plan): plan is ShoppingPlan => Boolean(plan));
+        const result = importCompletedPurchases(state, purchases, recentPlans, now);
+        baseState = result.state;
+        if (result.imported) notes.push(`${result.imported} Picnic-bestelling${result.imported === 1 ? '' : 'en'} verwerkt in je voorraad.`);
+      } else {
+        const cart = await adapter.getCart().catch(() => null);
+        baseState = inferPurchases(state, previousCycle, previousShopping, cart, today, now);
+      }
     }
 
     // Recipe discovery (optional, max 2, with real sources only).
@@ -342,15 +417,38 @@ export async function runPlanner(env: PlannerEnv, deps: Project73Deps, userId: s
     const usage = created.requirements.filter((requirement) => requirement.staple).map((requirement) => ({ itemId: requirement.ingredientId, amount: requirement.amount }));
     nextState = { ...nextState, inventory: recordUsage(nextState.inventory, usage, now) };
 
+    // Budget fixer: cheaper dinner swaps priced with the packages already matched.
+    let plan = created.plan;
+    const swapInput = plannerInput(next, nextState, { startDate: plan.startDate, seed: seedFor(userId, cycleStart) + 7, cycleStart, recipes: allRecipes(next) });
+    const requirementsFor = (trial: MealPlan) => cycleRequirements(next, nextState, trial, created.cycle, today).requirements;
+    const optimize = async (items: ShoppingItem[], price: (requirements: IngredientRequirement[]) => Promise<ShoppingItem[]>) => {
+      const candidates = swapCandidates(plan, swapInput, items, requirementsFor);
+      const missing = [...new Map(candidates.flatMap((candidate) => candidate.missing).map((requirement) => [requirement.ingredientId, requirement])).values()];
+      const extra = missing.length ? await price(missing) : [];
+      const swap = bestBudgetSwap(plan, candidates, [...items, ...extra], requirementsFor, getIngredient);
+      if (!swap) return null;
+      const names = new Map(swapInput.recipes.map((recipe) => [recipe.id, recipe.name]));
+      return {
+        requirements: requirementsFor(swap.plan),
+        note: `Budget: ${names.get(swap.fromRecipeId) ?? 'een gerecht'} vervangen door ${names.get(swap.toRecipeId) ?? 'een goedkoper gerecht'}.`,
+        accept: () => { plan = swap.plan; },
+      };
+    };
+
     let cartStep: CartStepResult | null = null;
     try {
-      cartStep = await buildAndSyncCart({ env, userId, data: withPlanner(next, nextState), cycle: created.cycle, requirements: created.requirements, resolved, previous: previousShopping, sameCycle: false, autoCart: state.settings.autoCart, now });
+      cartStep = await buildAndSyncCart({ env, userId, data: withPlanner(next, nextState), cycle: created.cycle, requirements: created.requirements, resolved, previous: previousShopping, sameCycle: false, autoCart: state.settings.autoCart, now, optimize });
     } catch (error) {
       await markExpiredOnAuthError(env, userId, error);
       const message = error instanceof PicnicIntegrationError && error.kind === 'auth' ? 'Picnic-login verlopen: log opnieuw in via Instellingen.' : 'Mandje vullen mislukte; het menu is wel gepland.';
       cartStep = { shopping: null, cart: null, status: 'needs_attention', cartNote: message, signals: [], notes: [] };
     }
     notes.push(...cartStep.notes);
+    if (plan !== created.plan) {
+      // A budget swap changed the menu: store it and bring the meal history in line.
+      next = { ...next, mealPlans: next.mealPlans.map((item) => item.id === plan.id ? plan : item) };
+      nextState = syncHistory(nextState, next.mealPlans, new Map(allRecipes(next).map((recipe) => [recipe.id, recipe])), getIngredient, nutritionOverrides(next), now);
+    }
     nextState = withSignals(nextState, cartStep.signals, now, next);
     nextState = updateCycle(nextState, cycleStart, (cycle) => ({
       ...cycle,

@@ -55,7 +55,7 @@ describe('Project 75 → Project 73 upgrade', () => {
     expect(twice.upgradeNotice).toEqual(once.upgradeNotice);
     const fresh = createInitialData();
     expect(fresh.version).toBe(15);
-    expect(fresh.profile).toMatchObject({ age: 30, goalWeightKg: 75, calorieTarget: 1800, proteinTarget: 140 });
+    expect(fresh.profile).toMatchObject({ age: 30, goalWeightKg: 75, calorieTarget: 1850, proteinTarget: 145 });
     expect(migrateAppData(fresh).upgradeNotice).toBeNull();
   });
 

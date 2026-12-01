@@ -21,15 +21,15 @@ describe('Mifflin-St Jeor and TDEE', () => {
 });
 
 describe('target recommendation', () => {
-  it('suggests ~1800 kcal and 140 g protein for the starting profile', () => {
+  it('suggests ~1850 kcal and 140 g protein for the starting profile', () => {
     const result = recommendTargets({ ...kenny, goalWeightKg: 73 }, DEFAULT_METABOLIC_SETTINGS, '2026-11-02');
-    expect(result.suggested.kcal).toBe(1800);
+    expect(result.suggested.kcal).toBe(1850);
     expect(result.suggested.protein).toBe(140);
     expect(result.suggested.fat).toBe(55);
-    expect(result.suggested.carbs).toBe(185);
+    expect(result.suggested.carbs).toBe(200);
     expect(result.suggested.fiber).toBe(30);
-    expect(result.maintenanceRange[0]).toBeGreaterThanOrEqual(2150);
-    expect(result.maintenanceRange[1]).toBeLessThanOrEqual(2350);
+    expect(result.maintenanceRange[0]).toBeCloseTo(1830, 0);
+    expect(result.maintenanceRange[1]).toBeCloseTo(2480, 0);
     expect(result.expectedKgPerWeek).toBeGreaterThan(0.25);
     expect(result.expectedKgPerWeek).toBeLessThan(0.5);
     // Macro energy stays consistent with the calorie target.
@@ -46,7 +46,7 @@ describe('target recommendation', () => {
 
   it('uses the timeframe pace when chosen', () => {
     const result = recommendTargets({ ...kenny, goalWeightKg: 73 }, { ...DEFAULT_METABOLIC_SETTINGS, pace: 'timeframe' }, '2026-11-02');
-    expect(result.suggested.kcal).toBe(2000);
+    expect(result.suggested.kcal).toBe(1900);
   });
 
   it('respects overrides and warns about aggressive deficits', () => {

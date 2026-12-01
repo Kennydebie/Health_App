@@ -10,6 +10,9 @@ import { allRecipes } from '../project73/selectors';
 import { addDays } from '../project73/weightTrend';
 import { answerQuestion, completeSpiceSetup, replacePlannerMeal, setStock, submitFeedback } from './actions';
 import { budgetCategory, budgetMessage, budgetSummary } from './budget';
+import { bestBudgetSwap, priceRequirements, swapCandidates } from './budgetSwap';
+import { allRecipes as recipesOf } from '../project73/selectors';
+import { plannerInput } from './cycle';
 import { createCycle, cycleRequirements, plannerState, withPlanner } from './cycle';
 import { proposeDelivery } from './delivery';
 import { validateDiscoveredRecipes } from './discovery';
@@ -89,6 +92,30 @@ describe('2–3. budget of €60 for food and drinks; household products separat
     expect(over.overBudgetCents).toBe(700);
     expect(budgetMessage(over)).toMatch(/boven je budget/);
     expect(over.deliveryFeeCents).toBeNull();
+  });
+
+  it('swaps a dinner for a cheaper one when over budget, priced only with matched packages', () => {
+    const created = plan(fresh(), '2026-12-01');
+    const state = plannerState(created.data);
+    const input = plannerInput(created.data, state, { startDate: created.plan.startDate, seed: 9, cycleStart: '2026-12-01', recipes: recipesOf(created.data) });
+    const requirementsFor = (trial: typeof created.plan) => cycleRequirements(created.data, state, trial, created.cycle, '2026-12-01').requirements;
+    // Every current ingredient costs €3 a pack; a candidate that reuses them is cheaper.
+    const priced = (ids: string[], cents: number) => ids.map((id) => ({ ...item(id, cents), status: 'matched' as const, purchasedAmount: 10_000, lines: [{ product: {} as never, count: 1, coverage: 10_000 }] }));
+    const items = priced(created.requirements.map((requirement) => requirement.ingredientId), 300);
+    const candidates = swapCandidates(created.plan, input, items, requirementsFor);
+    expect(candidates.length).toBeGreaterThan(0);
+    // Missing ingredients are priced by a search first (here: cheap packs); never guessed.
+    const missing = [...new Set(candidates.flatMap((candidate) => candidate.missing.map((requirement) => requirement.ingredientId)))];
+    const unpriced = candidates.find((candidate) => candidate.missing.length);
+    if (unpriced) expect(priceRequirements(unpriced.requirements, items, getIngredient)).toBe(Number.POSITIVE_INFINITY);
+    const swap = bestBudgetSwap(created.plan, candidates, [...items, ...priced(missing, 50)], requirementsFor, getIngredient)!;
+    expect(swap.savingCents).toBeGreaterThanOrEqual(50);
+    const before = created.plan.meals.find((meal) => meal.id === swap.mealId)!;
+    expect(before.slot).toBe('dinner');
+    expect(swap.plan.meals.find((meal) => meal.id === swap.mealId)?.recipeId).toBe(swap.toRecipeId);
+    // Other days stay as planned.
+    const otherDays = (meals: typeof created.plan.meals) => meals.filter((meal) => meal.date !== before.date && meal.leftoverOfMealId !== before.id).map((meal) => meal.recipeId);
+    expect(otherDays(swap.plan.meals)).toEqual(otherDays(created.plan.meals));
   });
 
   it('adds household products only when they are probably running out', () => {

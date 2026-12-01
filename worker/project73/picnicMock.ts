@@ -1,7 +1,7 @@
 import { getIngredient } from '../../src/data/project73/ingredients';
 import { plannerIngredients } from '../../src/data/foodPlanner/catalog';
 import type { Ingredient } from '../../src/types/project73';
-import type { CartSnapshot, DeliverySlotView, ProductCandidate, ProductDetails } from '../../src/types/shopping';
+import type { CartSnapshot, CompletedPurchase, DeliverySlotView, ProductCandidate, ProductDetails } from '../../src/types/shopping';
 import { normalizeText } from '../../src/lib/project73/grocery';
 import { PicnicIntegrationError, type PicnicAdapter } from './picnicAdapter';
 
@@ -93,13 +93,13 @@ const catalog: Array<ProductCandidate & { ingredientId: string | null }> = DEMO_
 
 const ALLERGEN_NAMES: Record<string, string> = { gluten: 'Gluten', lactose: 'Lactose', melk: 'Melk', ei: 'Ei', vis: 'Vis', soja: 'Soja', sesam: 'Sesam' };
 
-interface MockState { cart: Map<string, number>; mts: number; selectedSlotId: string | null }
+interface MockState { cart: Map<string, number>; mts: number; selectedSlotId: string | null; purchases: CompletedPurchase[] }
 const states = new Map<string, MockState>();
 
 function stateFor(userId: string): MockState {
   const existing = states.get(userId);
   if (existing) return existing;
-  const created: MockState = { cart: new Map(), mts: 1, selectedSlotId: null };
+  const created: MockState = { cart: new Map(), mts: 1, selectedSlotId: null, purchases: [] };
   states.set(userId, created);
   return created;
 }
@@ -185,6 +185,9 @@ export function createMockAdapter(userId: string): PicnicAdapter {
       if (!demoSlots(null).some((slot) => slot.slotId === slotId && slot.isAvailable)) throw new PicnicIntegrationError('not_found', 'Tijdvak niet beschikbaar.');
       state.selectedSlotId = slotId;
     },
+    async readCompletedPurchases() {
+      return state.purchases.map((purchase) => ({ ...purchase, lines: purchase.lines.map((line) => ({ ...line })) }));
+    },
     async startCheckout() {
       throw new PicnicIntegrationError('unavailable', 'Afrekenen kan niet in demo-modus.');
     },
@@ -206,6 +209,18 @@ export function createMockAdapter(userId: string): PicnicAdapter {
 /** Seeds the demo cart with an unrelated item, used by tests to prove it is never removed. */
 export function seedMockCart(userId: string, productId: string, count: number) {
   stateFor(userId).cart.set(productId, count);
+}
+
+/** Test helper: the demo cart is ordered and delivered, so it shows up in the order history. */
+export function deliverMockCart(userId: string, deliveredAt: string) {
+  const state = stateFor(userId);
+  const lines = [...state.cart].map(([productId, count]) => {
+    const product = catalog.find((item) => item.productId === productId);
+    return { productId, name: product?.name ?? productId, count, unitQuantity: product?.unitQuantity ?? '' };
+  });
+  state.purchases.unshift({ id: `demo_order_${state.purchases.length + 1}`, deliveryId: `demo_delivery_${state.purchases.length + 1}`, deliveredAt, lines });
+  state.cart.clear();
+  state.selectedSlotId = null;
 }
 
 export const DEMO_CATALOG_SIZE = catalog.length;

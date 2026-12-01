@@ -7,7 +7,7 @@ import type { DeliverySlotView } from '../../src/types/shopping';
 import { readUserData, writeUserData } from '../dataStore';
 import { resetRateLimits } from './http';
 import type { PicnicAdapter } from './picnicAdapter';
-import { createMockAdapter, resetMockState, seedMockCart } from './picnicMock';
+import { createMockAdapter, deliverMockCart, resetMockState, seedMockCart } from './picnicMock';
 import { approveDelivery, runPlanner, runScheduled, updateCycleCart, type PlannerEnv } from './plannerRun';
 import { resetSchemaCache } from './store';
 import { createSqliteD1 } from './testing/sqliteD1';
@@ -109,6 +109,26 @@ describe('planning run (server pipeline)', () => {
     const late = await runPlanner(env, {}, USER, { trigger: 'scheduled', now: at('2026-12-09T08:00:00Z') });
     expect(late.outcome).toBe('skipped_not_due');
     expect(plannerState(await stored(env)).cycles.map((cycle) => cycle.id)).toEqual(['2026-12-01', '2026-12-04']);
+  });
+
+  it('books completed Picnic orders from the order history into the stock, once', async () => {
+    const { env } = await setup();
+    seedMockCart(USER, 'demo_005', 1);
+    await runPlanner(env, {}, USER, { trigger: 'scheduled', now: at('2026-12-01T06:00:00Z') });
+    const firstPlan = plannerState(await stored(env)).cycles[0];
+    // Kenny orders in the Picnic app; the delivery arrives on the evening of 2 December.
+    deliverMockCart(USER, '2026-12-02T18:30:00Z');
+    const next = await runPlanner(env, {}, USER, { trigger: 'scheduled', now: at('2026-12-04T06:00:00Z') });
+    expect(next.outcome).toBe('created');
+    const state = plannerState(await stored(env));
+    expect(state.importedPurchaseIds).toEqual(['demo_order_1']);
+    expect(state.cycles.find((cycle) => cycle.id === firstPlan.id)?.purchasesRecorded).toBe(true);
+    const bought = state.inventory.filter((item) => item.lastEvidence === 'purchase' && item.purchasedAt === '2026-12-02T18:30:00Z');
+    expect(bought.length).toBeGreaterThan(5);
+    expect(state.cycles.at(-1)?.notes.join(' ')).toContain('Picnic-bestelling verwerkt');
+    // The same order is never booked twice.
+    await runPlanner(env, {}, USER, { trigger: 'scheduled', now: at('2026-12-07T06:00:00Z') });
+    expect(plannerState(await stored(env)).importedPurchaseIds).toEqual(['demo_order_1']);
   });
 
   it('respects products the user removed from the cart on a re-sync', async () => {

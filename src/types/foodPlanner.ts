@@ -253,4 +253,6 @@ export interface FoodPlannerState {
   /** Spices and basics setup done ("ik heb de meeste standaardkruiden"). */
   staplesSetupDone: boolean;
   runs: PlanningRunLog[];
+  /** Picnic order ids already booked into the inventory (import is idempotent). */
+  importedPurchaseIds: string[];
 }

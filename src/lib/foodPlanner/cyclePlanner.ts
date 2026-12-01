@@ -270,7 +270,15 @@ export function planCycle(input: CyclePlannerInput): CyclePlanResult {
   for (const date of dates) {
     state.dayProteins = new Set();
     state.dayIngredients = new Set();
-    balanced.push(...balanceDay(meals.filter((meal) => meal.date === date), date, context, state));
+    let day = balanceDay(meals.filter((meal) => meal.date === date), date, context, state);
+    const totals = dayTotals(day, recipeMap, input.lookup, input.overrides);
+    if (Math.abs(totals.kcal - context.targets.kcal) > context.targets.kcal * 0.1 || totals.protein < context.targets.protein * 0.9) {
+      // The small snack set could not close the gap: allow any fitting snack on this day.
+      const wider = balanceDay(meals.filter((meal) => meal.date === date), date, { ...context, snackPool: undefined }, state);
+      const widerTotals = dayTotals(wider, recipeMap, input.lookup, input.overrides);
+      if (Math.abs(widerTotals.kcal - context.targets.kcal) < Math.abs(totals.kcal - context.targets.kcal)) day = wider;
+    }
+    balanced.push(...day);
   }
 
   // 6. Nutrition check per day.
@@ -310,7 +318,7 @@ export function planCycle(input: CyclePlannerInput): CyclePlanResult {
  * Prefers dishes that reuse ingredients already needed for other meals (cheaper, less waste),
  * respects variety and preferences, and rebalances only that day's portions.
  */
-export function replaceCycleMeal(plan: MealPlan, targetMealId: string, input: CyclePlannerInput): { plan: MealPlan; recipeId: string | null } {
+export function replaceCycleMeal(plan: MealPlan, targetMealId: string, input: CyclePlannerInput, onlyRecipeId?: string): { plan: MealPlan; recipeId: string | null } {
   const target = plan.meals.find((meal) => meal.id === targetMealId);
   if (!target || target.status !== 'planned' || target.fromFreezerId) return { plan, recipeId: null };
   const recipeMap = new Map(input.recipes.map((recipe) => [recipe.id, recipe]));
@@ -319,7 +327,8 @@ export function replaceCycleMeal(plan: MealPlan, targetMealId: string, input: Cy
   const otherIngredients = new Set(others.flatMap((recipe) => recipe.ingredients.map((item) => item.ingredientId)));
   const current = recipeMap.get(target.recipeId);
   const pool = cycleEligible(input, target.slot).filter((recipe) => recipe.id !== target.recipeId && !others.some((other) => other.id === recipe.id) && !recipe.treat
-    && (target.slot !== 'dinner' || !current || isQuick(recipe, input.settings) || !isQuick(current, input.settings)));
+    && (target.slot !== 'dinner' || !current || isQuick(recipe, input.settings) || !isQuick(current, input.settings))
+    && (!onlyRecipeId || recipe.id === onlyRecipeId));
   const best = pool
     .map((recipe) => {
       const overlap = recipe.ingredients.filter((item) => otherIngredients.has(item.ingredientId) && !input.lookup(item.ingredientId)?.staple).length;

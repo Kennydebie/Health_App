@@ -9,6 +9,8 @@ export const PROJECT73_DATA_VERSION = 13;
 /** v15: the goal is back to 75 kg (Kenny's choice); see restoreGoal75. */
 export const APP_DATA_VERSION = Math.max(15, FOOD_PLANNER_DATA_VERSION);
 export const GOAL_WEIGHT_KG = 75;
+/** Kenny's starting weight from the brief, used until a real weigh-in exists. */
+export const START_WEIGHT_KG = 88;
 /** The goal the v13 upgrade used to set automatically. */
 const AUTO_SET_GOAL_KG = 73;
 const LEGACY_DEFAULT_TARGETS = { calorieTarget: 2100, proteinTarget: 170, carbTarget: 205, fatTarget: 67 };
@@ -59,7 +61,7 @@ export function upgradeToProject73(input: MaybeProject73, today: string): AppDat
     changes.push('Je leeftijd is bijgewerkt naar 30 jaar.');
   }
   const metabolicSettings = { ...data.metabolicSettings, previousGoalWeightKg: data.metabolicSettings.previousGoalWeightKg === profile.goalWeightKg ? null : data.metabolicSettings.previousGoalWeightKg, updatedAt: new Date().toISOString() };
-  const weightKg = latestWeight(data) ?? 85.5;
+  const weightKg = latestWeight(data) ?? START_WEIGHT_KG;
   const recommendation = recommendTargets({ sex: profile.sex, age: profile.age, heightCm: profile.heightCm, weightKg, goalWeightKg: profile.goalWeightKg }, metabolicSettings, today);
   const untouched = profile.calorieTarget === LEGACY_DEFAULT_TARGETS.calorieTarget && profile.proteinTarget === LEGACY_DEFAULT_TARGETS.proteinTarget
     && profile.carbTarget === LEGACY_DEFAULT_TARGETS.carbTarget && profile.fatTarget === LEGACY_DEFAULT_TARGETS.fatTarget;
@@ -110,7 +112,7 @@ export function restoreGoal75(data: AppData, today: string): AppData {
   const metabolicSettings = { ...data.metabolicSettings, previousGoalWeightKg: null, updatedAt: new Date().toISOString() };
   const changes = [`Je streefgewicht is teruggezet naar ${GOAL_WEIGHT_KG} kg.`];
   if (metabolicSettings.overrides.kcal == null && metabolicSettings.overrides.protein == null) {
-    const weightKg = latestWeight(data) ?? 85.5;
+    const weightKg = latestWeight(data) ?? START_WEIGHT_KG;
     const recommendation = recommendTargets({ sex: profile.sex, age: profile.age, heightCm: profile.heightCm, weightKg, goalWeightKg: profile.goalWeightKg }, metabolicSettings, today);
     profile.calorieTarget = recommendation.suggested.kcal;
     profile.proteinTarget = recommendation.suggested.protein;

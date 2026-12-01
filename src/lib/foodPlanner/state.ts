@@ -51,6 +51,7 @@ export function createFoodPlannerState(now = new Date().toISOString()): FoodPlan
     signals: [],
     staplesSetupDone: false,
     runs: [],
+    importedPurchaseIds: [],
   };
 }
 
@@ -74,6 +75,7 @@ export function normalizeFoodPlanner(value: unknown): FoodPlannerState {
     signals: list(input.signals),
     staplesSetupDone: Boolean(input.staplesSetupDone),
     runs: list(input.runs),
+    importedPurchaseIds: list<string>(input.importedPurchaseIds).filter((id) => typeof id === 'string'),
   };
 }
 
@@ -84,6 +86,7 @@ export function pruneFoodPlanner(state: FoodPlannerState): FoodPlannerState {
     history: state.history.slice(-600),
     signals: state.signals.slice(-400),
     runs: state.runs.slice(-60),
+    importedPurchaseIds: state.importedPurchaseIds.slice(-200),
     questions: [...state.questions.filter((question) => !question.answer), ...state.questions.filter((question) => question.answer).slice(-60)],
     feedback: state.feedback.slice(-60),
     cycles: state.cycles.slice(-60),

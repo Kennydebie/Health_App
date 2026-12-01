@@ -128,6 +128,14 @@ export interface CartSnapshot {
   source: ProductSource;
 }
 
+/** One completed Picnic order, read from the delivery history (picnic-api delivery.getDelivery). */
+export interface CompletedPurchase {
+  id: string;
+  deliveryId: string;
+  deliveredAt: string;
+  lines: Array<{ productId: string; name: string; count: number; unitQuantity: string }>;
+}
+
 export interface CartOperation {
   productId: string;
   name: string;
