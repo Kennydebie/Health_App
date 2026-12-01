@@ -100,9 +100,15 @@ function importForm() {
   const html = `<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Productillustraties importeren</title>
 <style nonce="${nonce}">body{font:16px system-ui;max-width:760px;margin:3rem auto;padding:0 1rem;line-height:1.6}button,input{font:inherit;margin:1rem 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f4f0;padding:1rem}label{display:block}</style></head><body>
 <h1>Productillustraties importeren</h1><p>Eenmalige import voor het ingelogde account. Kies JPEG-bestanden met de naam &lt;productId&gt;.jpg (maximaal 1 MB per bestand). Alleen bekende producten worden geaccepteerd. Bestaande afbeeldingen blijven bewaard.</p>
-<form id="import-form" method="post" enctype="multipart/form-data"><label for="files">JPEG-bestanden</label><input id="files" name="files" type="file" accept="image/jpeg,.jpg" multiple required><br><button id="submit" type="submit">Geselecteerde afbeeldingen importeren</button></form><pre id="results" role="status" aria-live="polite">Nog niets geïmporteerd.</pre>
+<form id="import-form" method="post" enctype="multipart/form-data"><label for="files">JPEG-bestanden</label><input id="files" name="files" type="file" accept="image/jpeg,.jpg" multiple required><details open><summary id="selection-summary">Geen bestanden geselecteerd</summary><ul id="selection" aria-label="Geselecteerde JPEG-bestanden"></ul></details><button id="submit" type="submit" disabled>Geselecteerde afbeeldingen importeren</button></form><pre id="results" role="status" aria-live="polite">Nog niets geïmporteerd.</pre>
 <script nonce="${nonce}">
 const form=document.getElementById('import-form'),input=document.getElementById('files'),button=document.getElementById('submit'),output=document.getElementById('results');
+input.addEventListener('change',()=>{
+const files=Array.from(input.files||[]);const list=document.getElementById('selection');
+list.replaceChildren(...files.map(file=>{const row=document.createElement('li');row.textContent=file.name;return row;}));
+document.getElementById('selection-summary').textContent=files.length+' bestand(en) geselecteerd';
+button.disabled=files.length===0;
+});
 form.addEventListener('submit',async(event)=>{
 event.preventDefault();const files=Array.from(input.files||[]);if(!files.length)return;button.disabled=true;input.disabled=true;
 const report={total:files.length,processed:0,successful:[],alreadyPresent:[],failed:[]};
