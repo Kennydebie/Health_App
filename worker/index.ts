@@ -8,20 +8,14 @@ import { aiProvider, handleAssistant, type AssistantEnv } from './project73/assi
 import { handlePlanner } from './project73/plannerRoutes';
 import { handlePlannerMcp } from './project73/plannerMcp';
 import { runScheduled } from './project73/plannerRun';
-
-interface R2ObjectBody { body: ReadableStream<Uint8Array> }
-interface R2Bucket {
-  put(key: string, value: ArrayBuffer, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
-  get(key: string): Promise<R2ObjectBody | null>;
-  delete(key: string): Promise<void>;
-}
+import type { MediaBucket } from './media';
 
 interface Env extends Project73Env, AssistantEnv {
   OPENAI_API_KEY?: string;
   OPENAI_VISION_MODEL?: string;
   FITDAYS_SESSION_SECRET?: string;
   DB?: D1Database;
-  MEDIA?: R2Bucket;
+  MEDIA?: MediaBucket;
   USDA_API_KEY?: string;
 }
 

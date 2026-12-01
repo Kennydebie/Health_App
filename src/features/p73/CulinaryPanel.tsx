@@ -106,7 +106,7 @@ function ProductKnowledge({ product }: { product: CulinaryProductView }) {
   return (
     <article className="culinary-product-card">
       <div className="p73-row between" style={{ alignItems: 'start' }}>
-        <div className="culinary-product-card__photo"><PlannerImage kind="product" src={product.imageUrl} category={product.category} label={product.name} /></div>
+        <div className="culinary-product-card__photo"><PlannerImage kind="product" productId={product.productId} src={product.imageUrl} category={product.category} label={product.name} /></div>
         <div style={{ minWidth: 0, flex: 1 }}><h3 style={{ margin: '0 0 6px', fontSize: 17 }}>{product.name}</h3><p className="muted" style={{ margin: 0, fontSize: 14 }}>{[product.category?.replaceAll('_', ' '), product.packageSize || 'Verpakking onbekend', 'laatst gecontroleerd ' + knownDate(product.verifiedAt)].filter(Boolean).join(' · ')}</p></div>
         <strong className="num">{product.priceCents == null ? 'Prijs onbekend' : euro(product.priceCents)}</strong>
       </div>

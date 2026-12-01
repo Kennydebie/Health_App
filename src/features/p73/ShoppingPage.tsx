@@ -25,6 +25,7 @@ const SHOP_GROUPS = { food: 'Eten', drinks: 'Drinken', household: 'Huishouden', 
 const shopGroupEntries = Object.entries(SHOP_GROUPS) as Array<[keyof typeof SHOP_GROUPS, string]>;
 
 interface ProductDetailView {
+  productId?: string | null;
   name: string;
   category?: string | null;
   imageUrl?: string | null;
@@ -40,7 +41,7 @@ function ProductDialog({ product, close }: { product: ProductDetailView; close: 
   const nutrition = product.nutrition;
   return <Modal open onClose={close} title={product.name} subtitle={product.brand ?? undefined} size="medium">
     <div className="p73 shop-detail">
-      <PlannerImage kind="product" src={product.imageUrl} category={product.category} label={product.name} className="shop-detail__picture" />
+      <PlannerImage kind="product" productId={product.productId} src={product.imageUrl} category={product.category} label={product.name} className="shop-detail__picture" />
       <div className="shop-detail__meta">
         {product.quantity ? <span>{product.quantity}</span> : null}
         {product.priceCents != null ? <strong>{euro(product.priceCents)}</strong> : null}
@@ -60,8 +61,8 @@ function ItemRow({ item, shopping, openProduct }: { item: ShoppingItem; shopping
   const productImage = shopping.status?.productImagesAllowed && product?.source === 'picnic' ? product.imageUrl : null;
   return (
     <div className={`shop-item${inactive ? ' muted' : ''}`}>
-      <button type="button" className="shop-photo-button" aria-label={`Bekijk ${product?.name ?? item.name}`} onClick={() => openProduct({ name: product?.name ?? item.name, category, imageUrl: productImage, quantity: product?.unitQuantity ?? describeQuantity(item.neededAmount, item.unit), priceCents: product?.priceCents, brand: product?.brand, promo: product?.promoLabel, unavailable: product?.isUnavailable, nutrition: item.nutritionPer100 })}>
-        <PlannerImage kind="product" src={productImage} category={category} label={product?.name ?? item.name} />
+      <button type="button" className="shop-photo-button" aria-label={`Bekijk ${product?.name ?? item.name}`} onClick={() => openProduct({ productId: product?.source === 'picnic' ? product.productId : null, name: product?.name ?? item.name, category, imageUrl: productImage, quantity: product?.unitQuantity ?? describeQuantity(item.neededAmount, item.unit), priceCents: product?.priceCents, brand: product?.brand, promo: product?.promoLabel, unavailable: product?.isUnavailable, nutrition: item.nutritionPer100 })}>
+        <PlannerImage kind="product" productId={product?.source === 'picnic' ? product.productId : null} src={productImage} category={category} label={product?.name ?? item.name} />
       </button>
       <div className="shop-item__main">
         <strong>{product ? product.name : item.name}{product?.brand && product.source === 'picnic' ? <span className="muted"> · {product.brand}</span> : null}{product?.source === 'demo' ? <span className="pill demo" style={{ marginLeft: 6, minHeight: 18, fontSize: 10 }}>DEMO</span> : null}</strong>
@@ -89,7 +90,7 @@ function ItemRow({ item, shopping, openProduct }: { item: ShoppingItem; shopping
               const selected = line?.product.productId === alternative.product.productId;
               return (
                 <button key={alternative.product.productId} type="button" className={selected ? 'selected' : ''} disabled={alternative.product.isUnavailable || shopping.busy === 'item'} onClick={() => void shopping.updateItem({ action: 'select', ingredientId: item.ingredientId, productId: alternative.product.productId, count })}>
-                  <span className="shop-row-with-photo"><PlannerImage kind="product" className="shop-thumb-small" category={category} src={shopping.status?.productImagesAllowed && alternative.product.source === 'picnic' ? alternative.product.imageUrl : null} label={alternative.product.name} /><span><strong>{alternative.product.name}</strong> <span className="muted">{alternative.product.unitQuantity}{alternative.product.isUnavailable ? ' · niet leverbaar' : ''}{alternative.product.boughtBefore ? ' · eerder gekocht' : ''}</span></span></span>
+                  <span className="shop-row-with-photo"><PlannerImage kind="product" productId={alternative.product.source === 'picnic' ? alternative.product.productId : null} className="shop-thumb-small" category={category} src={shopping.status?.productImagesAllowed && alternative.product.source === 'picnic' ? alternative.product.imageUrl : null} label={alternative.product.name} /><span><strong>{alternative.product.name}</strong> <span className="muted">{alternative.product.unitQuantity}{alternative.product.isUnavailable ? ' · niet leverbaar' : ''}{alternative.product.boughtBefore ? ' · eerder gekocht' : ''}</span></span></span>
                   <span>{count}× {euro(alternative.product.priceCents)}</span>
                 </button>
               );
@@ -310,7 +311,7 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
                     <ul className="diff-list">
                       {preview.diff.operations.map((operation) => {
                         const planned = productsById.get(operation.productId);
-                        return <li key={operation.productId} className={operation.action}><span className="shop-row-with-photo"><PlannerImage kind="product" className="shop-thumb-small" category={planned ? getIngredient(planned.item.ingredientId)?.category : undefined} src={productPhotosAllowed && preview.cart.source === 'picnic' ? cartLinesById.get(operation.productId)?.imageUrl ?? planned?.product.imageUrl : null} label={operation.name} />{operation.name}</span><b>{operation.action === 'add' ? `+${operation.count}` : `−${operation.count}`} ({operation.fromCount} → {operation.toCount})</b></li>;
+                        return <li key={operation.productId} className={operation.action}><span className="shop-row-with-photo"><PlannerImage kind="product" productId={preview.cart.source === 'picnic' ? operation.productId : null} className="shop-thumb-small" category={planned ? getIngredient(planned.item.ingredientId)?.category : undefined} src={productPhotosAllowed && preview.cart.source === 'picnic' ? cartLinesById.get(operation.productId)?.imageUrl ?? planned?.product.imageUrl : null} label={operation.name} />{operation.name}</span><b>{operation.action === 'add' ? `+${operation.count}` : `−${operation.count}`} ({operation.fromCount} → {operation.toCount})</b></li>;
                       })}
                     </ul>
                   ) : <Notice tone="good" title="Je mandje is al up-to-date" />}
@@ -332,7 +333,7 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
                 {shopGroupEntries.map(([id, label]) => {
                   const products = cartProducts.filter((entry) => entry.group === id);
                   return products.length ? <section key={id} className={`shop-section shop-section--${id}`} aria-label={label}><h3>{label}</h3>
-                    <ul>{products.map(({ line, category, imageUrl }) => <li key={line.productId}><button className="shop-cart-product" type="button" onClick={() => setDetailProduct({ name: line.name, category, imageUrl, quantity: line.unitQuantity, priceCents: line.priceCents, unavailable: line.isUnavailable, nutrition: productsById.get(line.productId)?.item.nutritionPer100 })}><PlannerImage kind="product" className="shop-thumb-small" category={category} src={imageUrl} label={line.name} /><span>{line.name}</span><b>{line.count}×</b></button></li>)}</ul>
+                    <ul>{products.map(({ line, category, imageUrl }) => <li key={line.productId}><button className="shop-cart-product" type="button" onClick={() => setDetailProduct({ productId: cartContents?.source === 'picnic' ? line.productId : null, name: line.name, category, imageUrl, quantity: line.unitQuantity, priceCents: line.priceCents, unavailable: line.isUnavailable, nutrition: productsById.get(line.productId)?.item.nutritionPer100 })}><PlannerImage kind="product" productId={cartContents?.source === 'picnic' ? line.productId : null} className="shop-thumb-small" category={category} src={imageUrl} label={line.name} /><span>{line.name}</span><b>{line.count}×</b></button></li>)}</ul>
                   </section> : null;
                 })}
               </details> : null}

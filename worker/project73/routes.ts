@@ -13,9 +13,12 @@ import { createMockAdapter, resetMockState } from './picnicMock';
 import * as store from './store';
 import { deleteCulinaryProductData, recordProductDetails, recordProductSearch, verifyFreshCartProducts } from './culinaryProducts';
 import { deleteCulinaryRecipeData } from './culinaryRecipes';
+import type { MediaBucket } from '../media';
+import { deleteProductImages } from './productImages';
 
 export interface Project73Env {
   DB?: D1Database;
+  MEDIA?: MediaBucket;
   PICNIC_MODE?: string;
   PICNIC_COUNTRY_CODE?: string;
   PICNIC_TOKEN_ENCRYPTION_KEY?: string;
@@ -638,6 +641,7 @@ export async function deleteProject73Data(request: Request, env: Project73Env, d
   if (!env.DB) return json({ code: 'persistence_unavailable' }, 503);
   await disconnect(env, deps, userId);
   await store.deleteProject73UserData(env.DB, userId, `u:${await sha256Hex(userId)}:`);
+  await deleteProductImages(env.DB, env.MEDIA, userId);
   await deleteCulinaryProductData(env.DB, userId);
   await deleteCulinaryRecipeData(env.DB, userId);
   resetMockState(userId);

@@ -4,6 +4,7 @@ import { approveDelivery, readCulinaryRecipes, readResearchStatus, runPlanner, s
 import { researchSettingsSchema } from '../../src/lib/foodPlanner/researchSettings';
 import type { Project73Deps } from './routes';
 import { readCulinaryRecipeImage } from './recipeImages';
+import { handleProductImages } from './productImages';
 
 const runSchema = z.object({ trigger: z.enum(['manual', 'app_open']) });
 const cycleSchema = z.object({ cycleId: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
@@ -25,6 +26,8 @@ export async function handlePlanner(request: Request, env: PlannerEnv, userId: s
   const path = new URL(request.url).pathname;
   if (!path.startsWith('/api/planner')) return null;
   if (!userId) return json({ code: 'auth_required' }, 401);
+  const productImage = await handleProductImages(request, env, userId);
+  if (productImage) return productImage;
   if (path === '/api/planner/research/status' && request.method === 'GET') {
     try { return json(await readResearchStatus(env, userId)); }
     catch { return json({ code: 'persistence_unavailable', message: 'Onderzoeksstatus is niet beschikbaar.' }, 503); }
