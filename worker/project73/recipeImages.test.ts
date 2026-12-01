@@ -3,7 +3,7 @@ import { createFoodPlannerState } from '../../src/lib/foodPlanner/state';
 import { recipePhotoKey } from '../../src/lib/project73/recipePhotoKey';
 import type { Recipe } from '../../src/types/project73';
 import { deleteCulinaryRecipeData, getCulinaryRecipePage, readCulinaryPlanningLibrary, rememberCulinaryRecipes } from './culinaryRecipes';
-import { discoverCulinaryRecipeImages, readCulinaryRecipeImage, saveExactRecipeImage } from './recipeImages';
+import { discoverCulinaryRecipeImages, readCulinaryRecipeImage, readExactRecipeImage, saveExactRecipeImage } from './recipeImages';
 import { handlePlanner } from './plannerRoutes';
 import { createSqliteD1 } from './testing/sqliteD1';
 
@@ -24,6 +24,28 @@ function provider(imageInfo: Record<string, unknown> = info(), image: Response =
 }
 
 describe('licensed recipe image discovery and private D1 cache', () => {
+  it('serves the first accepted exact photo only to its own account and removes it on account deletion', async () => {
+    const db = createSqliteD1();
+    const key = recipePhotoKey(recipe)!;
+    const photo = Uint8Array.from([255, 216, 255, 224, 0, 1, 255, 217]);
+    const otherPhoto = Uint8Array.from([255, 216, 255, 225, 1, 2, 255, 217]);
+    expect(await saveExactRecipeImage(db, 'one', key, photo)).toBe('successful');
+    expect(await saveExactRecipeImage(db, 'one', key, otherPhoto)).toBe('already_present');
+    const url = `https://app.example/api/planner/culinary/images/${key}`;
+    expect((await handlePlanner(new Request(url), { DB: db }, null))?.status).toBe(401);
+    expect((await handlePlanner(new Request(url), { DB: db }, 'two'))?.status).toBe(404);
+    expect((await handlePlanner(new Request(url, { headers: { Origin: 'https://other.example' } }), { DB: db }, 'one'))?.status).toBe(403);
+    const response = await handlePlanner(new Request(url, { headers: { 'Sec-Fetch-Site': 'none' } }), { DB: db }, 'one');
+    expect(response?.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(response?.headers.get('Vary')).toBe('Cookie, Authorization');
+    expect(response?.headers.get('Cross-Origin-Resource-Policy')).toBe('same-origin');
+    expect(new Uint8Array(await response!.arrayBuffer())).toEqual(photo);
+    await saveExactRecipeImage(db, 'two', key, otherPhoto);
+    await deleteCulinaryRecipeData(db, 'one');
+    expect(await readExactRecipeImage(db, 'one', key)).toBeNull();
+    expect((await readExactRecipeImage(db, 'two', key))?.bytes).toEqual(otherPhoto);
+  });
+
   it('projects only the generated exact full-recipe key and keeps archived recipe contents intact', async () => {
     const db = createSqliteD1();
     const legacy = { ...recipe, image: '/assets/generic-dish.webp' };
