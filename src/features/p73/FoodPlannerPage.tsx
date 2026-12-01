@@ -21,7 +21,7 @@ import { allRecipes, mealDetails } from '../../lib/project73/selectors';
 import { INVENTORY_STATUS_LABELS, type CycleFeedback, type InventoryLocation, type PlanningCycle } from '../../types/foodPlanner';
 import type { Cuisine } from '../../types/project73';
 import type { DeliverySlotView } from '../../types/shopping';
-import { Notice, Spinner, Stat } from './ui';
+import { Notice, SignInLink, Spinner, Stat } from './ui';
 
 const TABS = [
   { id: 'overview', label: 'Overzicht' },
@@ -425,13 +425,15 @@ function SettingsTab({ controller }: { controller: AppController }) {
 
 export function FoodPlannerPage({ controller, planner, shopping, tab, setTab }: { controller: AppController; planner: FoodPlannerController; shopping: ShoppingController; tab: string; setTab: (tab: string) => void }) {
   const active = TABS.some((item) => item.id === tab) ? tab : 'overview';
+  const signedOut = controller.syncStatus === 'auth_required' || controller.syncStatus === 'local_only';
   return (
     <section className="page p73">
       <header className="p73-title">
         <div><p className="p73-kicker">Elke 3 dagen · eten, drinken en huishouden</p><h1>Food Planner</h1></div>
       </header>
       <div className="subnav" role="tablist" aria-label="Food Planner">{TABS.map((item) => <button key={item.id} type="button" role="tab" aria-selected={active === item.id} className={active === item.id ? 'active' : ''} onClick={() => setTab(item.id)}>{item.label}</button>)}</div>
-      {planner.message ? <Notice tone={planner.message.tone} title={planner.message.text} /> : null}
+      {signedOut ? <Notice tone="warn" title="Niet ingelogd">Log in om automatisch te plannen, je voorraad te bewaren en je Picnic-mandje te laten vullen.<br /><SignInLink /></Notice> : null}
+      {planner.message && !signedOut ? <Notice tone={planner.message.tone} title={planner.message.text} /> : null}
       {shopping.isDemo ? <Notice tone="info" title="Demo-modus">Producten en prijzen zijn voorbeelden. Koppel Picnic in Instellingen voor echte prijzen en je eigen mandje.</Notice> : null}
       {active === 'overview' ? <Overview controller={controller} planner={planner} shopping={shopping} /> : null}
       {active === 'stock' ? <StockTab controller={controller} /> : null}

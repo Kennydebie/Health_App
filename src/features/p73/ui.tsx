@@ -6,6 +6,12 @@ export function Notice({ tone = 'info', title, children }: { tone?: 'info' | 'wa
   return <div className={`notice ${tone}`} role={tone === 'bad' ? 'alert' : undefined}><Icon size={18} /><div><strong>{title}</strong>{children ? <p>{children}</p> : null}</div></div>;
 }
 
+/** Sign-in with the ChatGPT account of the hosting site; returns to the current page afterwards. */
+export function SignInLink() {
+  const returnTo = typeof window === 'undefined' ? '/' : `${window.location.pathname}${window.location.search}`;
+  return <a className="p73-btn primary small" style={{ marginTop: 8, display: 'inline-flex' }} href={`/signin-with-chatgpt?return_to=${encodeURIComponent(returnTo || '/')}`}>Inloggen met ChatGPT</a>;
+}
+
 export function Spinner({ size = 16 }: { size?: number }) {
   return <LoaderCircle size={size} className="spin" aria-hidden="true" />;
 }
