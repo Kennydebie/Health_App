@@ -1,4 +1,6 @@
 import { getIngredient } from '../../src/data/project73/ingredients';
+import { plannerIngredients } from '../../src/data/foodPlanner/catalog';
+import type { Ingredient } from '../../src/types/project73';
 import type { CartSnapshot, DeliverySlotView, ProductCandidate, ProductDetails } from '../../src/types/shopping';
 import { normalizeText } from '../../src/lib/project73/grocery';
 import { PicnicIntegrationError, type PicnicAdapter } from './picnicAdapter';
@@ -51,6 +53,26 @@ const DEMO_PRODUCTS: Array<[ingredientId: string | null, name: string, unitQuant
   ['kruiden', 'Italiaanse kruiden', '20 gram', 129],
   ['knoflook', 'Knoflook', '3 stuks', 99],
 ];
+
+/** Demo package and price for the food-planner ingredients (illustrative, labelled "Demo"). */
+function demoPackage(ingredient: Ingredient): [unitQuantity: string, priceCents: number] {
+  if (ingredient.countAsPackages) return ['1 stuk', 299];
+  if (ingredient.category === 'dranken') return ingredient.unit === 'ml' ? ['1,5 liter', 179] : ['20 stuks', 219];
+  if (ingredient.unit === 'piece') return ['6 stuks', 229];
+  if (ingredient.staple) return ingredient.unit === 'ml' ? ['250 ml', 249] : ['35 gram', 139];
+  if (ingredient.unit === 'ml') return ['500 ml', 189];
+  const byCategory: Partial<Record<Ingredient['category'], [string, number]>> = {
+    vlees_vis: ['300 gram', 599], zuivel: ['200 gram', 229], groente: ['400 gram', 179], fruit: ['400 gram', 229], houdbaar: ['500 gram', 169], diepvries: ['400 gram', 399], brood_granen: ['400 gram', 219], smeersels: ['200 gram', 219],
+  };
+  return byCategory[ingredient.category] ?? ['300 gram', 199];
+}
+
+const covered = new Set(DEMO_PRODUCTS.map(([ingredientId]) => ingredientId));
+for (const ingredient of plannerIngredients) {
+  if (covered.has(ingredient.id)) continue;
+  const [unitQuantity, priceCents] = demoPackage(ingredient);
+  DEMO_PRODUCTS.push([ingredient.id, ingredient.name.replace(/\s*\(.*\)$/, ''), unitQuantity, priceCents]);
+}
 
 const catalog: Array<ProductCandidate & { ingredientId: string | null }> = DEMO_PRODUCTS.map(([ingredientId, name, unitQuantity, priceCents, unavailable], index) => ({
   productId: `demo_${index.toString().padStart(3, '0')}`,

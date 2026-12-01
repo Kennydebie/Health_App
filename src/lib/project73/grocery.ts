@@ -13,9 +13,11 @@ export function consolidateRequirements(plan: MealPlan, recipes: Map<string, Rec
   const byIngredient = new Map<string, IngredientRequirement>();
   for (const meal of plan.meals) {
     if (meal.status !== 'planned' || meal.date < options.fromDate) continue;
+    // Frozen portions need no groceries; extra mealprep portions are bought with the meal.
+    if (meal.fromFreezerId) continue;
     const recipe = recipes.get(meal.recipeId);
     if (!recipe) continue;
-    for (const item of scaleRecipe(recipe, meal.servings, lookup)) {
+    for (const item of scaleRecipe(recipe, meal.servings + (meal.extraServings ?? 0), lookup)) {
       if (item.optional) continue;
       const existing = byIngredient.get(item.ingredient.id) ?? {
         ingredientId: item.ingredient.id,

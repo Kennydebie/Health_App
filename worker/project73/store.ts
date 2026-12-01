@@ -188,8 +188,62 @@ export async function writeCache(db: D1Database, key: string, value: unknown) {
 /** Removes every Project 73 server record for a user (integration, plans, operations, orders, caches). */
 export async function deleteProject73UserData(db: D1Database, userId: string, cachePrefix: string) {
   await ensureProject73Schema(db);
-  for (const table of ['project73_integrations', 'project73_shopping_plans', 'project73_cart_sync_operations', 'project73_order_attempts']) {
+  for (const table of ['project73_integrations', 'project73_shopping_plans', 'project73_cart_sync_operations', 'project73_order_attempts', 'project73_planning_runs']) {
     await db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(userId).run();
   }
   await db.prepare('DELETE FROM project73_product_cache WHERE cache_key LIKE ?').bind(`${cachePrefix}%`).run();
+}
+
+// ── Food planner runs ───────────────────────────────────────────────────────
+
+export interface PlanningRunRow {
+  id: string;
+  user_id: string;
+  cycle_start: string;
+  run_key: string;
+  trigger: 'scheduled' | 'manual' | 'app_open';
+  status: 'running' | 'completed' | 'failed';
+  message: string | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
+const STALE_RUN_MS = 10 * 60_000;
+
+/**
+ * Claims a planning run. Returns null when this call owns the run, or the existing row when the
+ * same run key already ran (completed), is running, or failed recently. A failed or stale run may
+ * be claimed again, so a crash never blocks the cycle forever.
+ */
+export async function claimPlanningRun(db: D1Database, row: Pick<PlanningRunRow, 'id' | 'user_id' | 'cycle_start' | 'run_key' | 'trigger'>): Promise<PlanningRunRow | null> {
+  await ensureProject73Schema(db);
+  const now = new Date().toISOString();
+  const inserted = await db.prepare('INSERT OR IGNORE INTO project73_planning_runs (id, user_id, cycle_start, run_key, trigger, status, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(row.id, row.user_id, row.cycle_start, row.run_key, row.trigger, 'running', now).run();
+  if ((inserted.meta?.changes ?? 0) === 1) return null;
+  const existing = await db.prepare('SELECT * FROM project73_planning_runs WHERE user_id = ? AND run_key = ? LIMIT 1').bind(row.user_id, row.run_key).first<PlanningRunRow>();
+  if (!existing) return null;
+  const stale = existing.status === 'running' && Date.now() - Date.parse(existing.started_at) > STALE_RUN_MS;
+  if (existing.status === 'failed' || stale) {
+    const retried = await db.prepare('UPDATE project73_planning_runs SET id = ?, status = ?, trigger = ?, started_at = ?, finished_at = NULL, message = NULL WHERE user_id = ? AND run_key = ? AND status = ? AND started_at = ?')
+      .bind(row.id, 'running', row.trigger, now, row.user_id, row.run_key, existing.status, existing.started_at).run();
+    if ((retried.meta?.changes ?? 0) === 1) return null;
+  }
+  return existing;
+}
+
+export async function finishPlanningRun(db: D1Database, id: string, status: 'completed' | 'failed', message: string) {
+  await db.prepare('UPDATE project73_planning_runs SET status = ?, message = ?, finished_at = ? WHERE id = ?').bind(status, message.slice(0, 500), new Date().toISOString(), id).run();
+}
+
+export async function countRuns(db: D1Database, userId: string, cycleStart: string) {
+  await ensureProject73Schema(db);
+  const row = await db.prepare('SELECT COUNT(*) AS count FROM project73_planning_runs WHERE user_id = ? AND cycle_start = ?').bind(userId, cycleStart).first<{ count: number }>();
+  return row?.count ?? 0;
+}
+
+/** Users with stored data, for the scheduled run. */
+export async function listUserIds(db: D1Database, limit = 100) {
+  const rows = await db.prepare('SELECT user_id FROM project75_user_data ORDER BY updated_at DESC LIMIT ?').bind(limit).all<{ user_id: string }>();
+  return rows.results.map((row) => row.user_id);
 }

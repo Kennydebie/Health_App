@@ -54,8 +54,10 @@ export function useAppData() {
   const syncEnabled = useRef(false);
   const syncInFlight = useRef(false);
   const queuedData = useRef<AppData | null>(null);
+  const dataRef = useRef(data);
 
   useEffect(() => {
+    dataRef.current = data;
     repository?.saveLocal(data);
   }, [data]);
 
@@ -815,6 +817,31 @@ export function useAppData() {
 
   const totalsForDate = useCallback((date: string) => getNutritionTotals(data, date), [data]);
 
+  /**
+   * Food planner server operations change the stored data. Before such a call all local edits are
+   * pushed (so the server plans with them); afterwards the server's snapshot is adopted, merged
+   * with anything changed locally in the meantime.
+   */
+  const flushSync = useCallback(async () => {
+    if (!syncEnabled.current) return false;
+    const deadline = Date.now() + 15_000;
+    while (syncInFlight.current && Date.now() < deadline) await new Promise((resolve) => window.setTimeout(resolve, 100));
+    await syncData(dataRef.current);
+    while (syncInFlight.current && Date.now() < deadline) await new Promise((resolve) => window.setTimeout(resolve, 100));
+    return true;
+  }, [syncData]);
+
+  const adoptRemote = useCallback((snapshot: { data: AppData | null; revision: number; updatedAt: string | null }) => {
+    if (!snapshot.data || snapshot.revision < revisionRef.current) return;
+    const local = dataRef.current;
+    const unchanged = appDataFingerprint(local) === lastSyncedFingerprint.current;
+    const next = unchanged ? snapshot.data : mergeAppData(snapshot.data, local).data;
+    revisionRef.current = snapshot.revision;
+    lastSyncedFingerprint.current = appDataFingerprint(snapshot.data);
+    if (snapshot.updatedAt) setLastSuccessfulSync(snapshot.updatedAt);
+    setData(next);
+  }, []);
+
   /** Applies a pure Project 73 transform (see src/lib/project73/actions.ts). */
   const apply = useCallback((transform: (current: AppData) => AppData) => update(transform), [update]);
 
@@ -824,9 +851,9 @@ export function useAppData() {
     saveWeight, saveBodyMeasurement, updateBodyGoals, saveWeightLossPlan, confirmMeasurementMetric, updateProfile, updateProgramDay, selectTrainingSession, skipTrainingDay, moveTrainingSession, restoreRecommendedWeek, recalculateTrainingPlan, keepCurrentTrainingWeek, addCardio, setWeeklyCardioTarget, setSquatProgression, applyTrainingTemplate, confirmProgression,
     logSteps, saveRecoveryFeedback, startPause, resumePlan, startMaintenancePhase, completeWeeklyCheckIn, respondRecommendation, setRecommendationFeedback, completeOnboarding,
     startWorkout, startWorkoutTemplate, startShortWorkoutTemplate, discardWorkout, updateWorkoutSet, updateWorkoutLoad, setExerciseEffort, updateExerciseNote, setExerciseRestPreference, finishWorkout, updateHabit, totalsForDate,
-    syncStatus, syncMessage, lastSuccessfulSync, account, migrationPreview, migrationBackupAvailable,
+    syncStatus, syncMessage, lastSuccessfulSync, account, migrationPreview, migrationBackupAvailable, flushSync, adoptRemote,
     migrateLocalData, keepLocalOnly, retrySync, exportBackup, previewBackup, importBackup, removeLocalMigrationBackup,
-  }), [data, apply, addFood, updateFood, deleteFood, duplicateFood, toggleFavorite, repeatMeal, addSavedMeal, saveMealFromDiary, deleteSavedMeal, saveFoodToLibrary, copyNutritionDay, finishNutritionDay, setNutritionDayTreatment, updateNutritionSettings, setNutritionDayCompleteness, planFood, updatePlannedFood, consumePlannedFood, deletePlannedFood, copyPlannedDay, saveDayTemplate, applyDayTemplate, reserveCalories, deleteCalorieReservation, saveWeight, saveBodyMeasurement, updateBodyGoals, saveWeightLossPlan, confirmMeasurementMetric, updateProfile, logSteps, saveRecoveryFeedback, startPause, resumePlan, startMaintenancePhase, completeWeeklyCheckIn, respondRecommendation, setRecommendationFeedback, completeOnboarding, updateProgramDay, selectTrainingSession, skipTrainingDay, moveTrainingSession, restoreRecommendedWeek, recalculateTrainingPlan, keepCurrentTrainingWeek, addCardio, setWeeklyCardioTarget, setSquatProgression, applyTrainingTemplate, confirmProgression, startWorkout, startWorkoutTemplate, startShortWorkoutTemplate, discardWorkout, updateWorkoutSet, updateWorkoutLoad, setExerciseEffort, updateExerciseNote, setExerciseRestPreference, finishWorkout, updateHabit, totalsForDate, syncStatus, syncMessage, lastSuccessfulSync, account, migrationPreview, migrationBackupAvailable, migrateLocalData, keepLocalOnly, retrySync, exportBackup, previewBackup, importBackup, removeLocalMigrationBackup]);
+  }), [data, apply, addFood, updateFood, deleteFood, duplicateFood, toggleFavorite, repeatMeal, addSavedMeal, saveMealFromDiary, deleteSavedMeal, saveFoodToLibrary, copyNutritionDay, finishNutritionDay, setNutritionDayTreatment, updateNutritionSettings, setNutritionDayCompleteness, planFood, updatePlannedFood, consumePlannedFood, deletePlannedFood, copyPlannedDay, saveDayTemplate, applyDayTemplate, reserveCalories, deleteCalorieReservation, saveWeight, saveBodyMeasurement, updateBodyGoals, saveWeightLossPlan, confirmMeasurementMetric, updateProfile, logSteps, saveRecoveryFeedback, startPause, resumePlan, startMaintenancePhase, completeWeeklyCheckIn, respondRecommendation, setRecommendationFeedback, completeOnboarding, updateProgramDay, selectTrainingSession, skipTrainingDay, moveTrainingSession, restoreRecommendedWeek, recalculateTrainingPlan, keepCurrentTrainingWeek, addCardio, setWeeklyCardioTarget, setSquatProgression, applyTrainingTemplate, confirmProgression, startWorkout, startWorkoutTemplate, startShortWorkoutTemplate, discardWorkout, updateWorkoutSet, updateWorkoutLoad, setExerciseEffort, updateExerciseNote, setExerciseRestPreference, finishWorkout, updateHabit, totalsForDate, syncStatus, syncMessage, lastSuccessfulSync, account, migrationPreview, migrationBackupAvailable, flushSync, adoptRemote, migrateLocalData, keepLocalOnly, retrySync, exportBackup, previewBackup, importBackup, removeLocalMigrationBackup]);
 }
 
 export type AppController = ReturnType<typeof useAppData>;

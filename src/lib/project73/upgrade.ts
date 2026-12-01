@@ -3,6 +3,7 @@ import type { Project73Data } from '../../types/project73';
 import { createProject73Defaults, DEFAULT_PLANNING_PREFERENCES } from './defaults';
 import { DEFAULT_METABOLIC_SETTINGS, recommendTargets } from './metabolism';
 import { dailyWeights } from './weightTrend';
+import { FOOD_PLANNER_DATA_VERSION, normalizeFoodPlanner } from '../foodPlanner/state';
 
 export const PROJECT73_DATA_VERSION = 13;
 export const PROJECT73_GOAL_KG = 73;
@@ -24,6 +25,7 @@ export function withProject73Fields(data: MaybeProject73): AppData {
     favoriteRecipeIds: Array.isArray(data.favoriteRecipeIds) ? data.favoriteRecipeIds : [],
     pantry: Array.isArray(data.pantry) ? data.pantry : [],
     shoppingStatus: data.shoppingStatus ?? null,
+    foodPlanner: normalizeFoodPlanner(data.foodPlanner),
   };
 }
 
@@ -41,7 +43,8 @@ function latestWeight(data: Pick<AppData, 'measurements'>) {
  */
 export function upgradeToProject73(input: MaybeProject73, today: string): AppData {
   const data = withProject73Fields(input);
-  if (input.version >= PROJECT73_DATA_VERSION) return { ...data, version: Math.max(input.version, PROJECT73_DATA_VERSION) };
+  // v14 only adds the food planner (filled with defaults above); nothing else changes.
+  if (input.version >= PROJECT73_DATA_VERSION) return { ...data, version: Math.max(input.version, FOOD_PLANNER_DATA_VERSION) };
   const changes: string[] = [];
   const profile = { ...data.profile };
   if (profile.goalWeightKg === 75) {
@@ -83,7 +86,7 @@ export function upgradeToProject73(input: MaybeProject73, today: string): AppDat
   const program = data.program.map((day) => dayLabels[day.label] ? { ...day, label: dayLabels[day.label] } : day);
   return {
     ...data,
-    version: PROJECT73_DATA_VERSION,
+    version: FOOD_PLANNER_DATA_VERSION,
     program,
     profile,
     activeGoal,

@@ -1,4 +1,5 @@
 import type { Ingredient } from '../../types/project73';
+import { plannerIngredients } from '../foodPlanner/catalog';
 
 const img = (id: string) => `https://images.unsplash.com/${id}?auto=format&fit=crop&w=320&q=82`;
 
@@ -52,7 +53,9 @@ export const ingredients: Ingredient[] = [
   { id: 'knoflook', name: 'Knoflook', category: 'kruiden_olie', unit: 'g', gramsPerPiece: 50, per100: { kcal: 149, protein: 6.4, carbs: 30, fat: 0.5, fiber: 2.1 }, nutritionSource: 'reference_estimate', allergens: [], diet: ['vegetarisch', 'veganistisch'], staple: true, roundTo: 1, shelfLifeDays: 30, searchTerms: ['knoflook'], matchAny: ['knoflook'], rejectAny: ['saus', 'brood', 'poeder', 'olie', 'boter', 'pers'] },
 ];
 
-export const ingredientMap = new Map(ingredients.map((ingredient) => [ingredient.id, ingredient]));
+export const allIngredients: Ingredient[] = [...ingredients, ...plannerIngredients];
+
+export const ingredientMap = new Map(allIngredients.map((ingredient) => [ingredient.id, ingredient]));
 
 export function getIngredient(id: string): Ingredient | undefined {
   return ingredientMap.get(id);

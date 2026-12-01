@@ -4,6 +4,9 @@
   "compatibility_date": "2026-05-22",
   "compatibility_flags": ["nodejs_compat"],
   "main": "./worker/index.ts",
+  // Food planner: hourly check between 04:00 and 21:00 UTC. A cycle is planned once, on its first
+  // or second day (Europe/Amsterdam); every other run is a cheap no-op.
+  "triggers": { "crons": ["23 4-21 * * *"] },
   "assets": {
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]

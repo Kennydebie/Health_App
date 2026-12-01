@@ -27,7 +27,7 @@ export function createInitialData(): AppData {
     trainingTemplate: 'three-day-full-body',
   };
   return {
-    version: 13,
+    version: 14,
     profile,
     foodLog: [],
     nutritionTargetHistory: [nutritionTargetFromProfile(profile, today, detectedTimezone())],

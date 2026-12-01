@@ -19,7 +19,7 @@ describe('Project 75 → Project 73 upgrade', () => {
   it('moves the goal to 73 kg and keeps every history record', () => {
     const legacy = project75Payload();
     const upgraded = migrateAppData(legacy);
-    expect(upgraded.version).toBe(13);
+    expect(upgraded.version).toBe(14);
     expect(upgraded.profile.goalWeightKg).toBe(73);
     expect(upgraded.profile.age).toBe(30);
     expect(upgraded.activeGoal).toMatchObject({ name: 'Project 73', targetWeightKg: 73 });
@@ -54,7 +54,7 @@ describe('Project 75 → Project 73 upgrade', () => {
     expect(twice.profile).toEqual(once.profile);
     expect(twice.upgradeNotice).toEqual(once.upgradeNotice);
     const fresh = createInitialData();
-    expect(fresh.version).toBe(13);
+    expect(fresh.version).toBe(14);
     expect(fresh.profile).toMatchObject({ age: 30, goalWeightKg: 73, calorieTarget: 1800, proteinTarget: 140 });
     expect(migrateAppData(fresh).upgradeNotice).toBeNull();
   });

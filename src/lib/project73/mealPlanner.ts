@@ -22,6 +22,8 @@ export interface PlannerContext {
   /** Recipes eaten recently (previous plans), used to keep variety across weeks. */
   recentRecipeIds?: string[];
   overrides?: NutritionOverrides;
+  /** Limits snack choices to these recipes (the food planner keeps a small snack set per cycle). */
+  snackPool?: string[];
 }
 
 /** Deterministic pseudo-random generator so a plan can be reproduced from its seed. */
@@ -73,7 +75,7 @@ export function dayTotals(meals: PlannedMeal[], recipes: Map<string, Recipe>, lo
   return addTotals(meals.map((meal) => mealTotals(meal, recipes, lookup, overrides)));
 }
 
-interface ScoreState {
+export interface ScoreState {
   usedRecipeCounts: Map<string, number>;
   usedIngredients: Set<string>;
   /** Main protein sources already on the current day (eggs, meat, fish). */
@@ -144,7 +146,7 @@ export function balanceDay(meals: PlannedMeal[], date: string, context: PlannerC
   const flexMains = meals.filter((meal) => meal.slot !== 'snack' && !fixedMains.includes(meal));
   const lockedSnacks = meals.filter((meal) => meal.slot === 'snack' && (meal.locked || meal.status !== 'planned'));
   const snackSlotsFree = Math.max(0, context.preferences.snacksPerDay - lockedSnacks.length);
-  const snackOptions = eligibleRecipes(context, 'snack');
+  const snackOptions = eligibleRecipes(context, 'snack').filter((recipe) => !context.snackPool || context.snackPool.includes(recipe.id));
   const combos: Recipe[][] = [[]];
   if (snackSlotsFree >= 1) for (const a of snackOptions) combos.push([a]);
   if (snackSlotsFree >= 2) for (let i = 0; i < snackOptions.length; i += 1) for (let j = i + 1; j < snackOptions.length; j += 1) combos.push([snackOptions[i], snackOptions[j]]);

@@ -4,6 +4,10 @@ import { isStrengthTemplate, sessionOption } from '../../lib/adaptivePlanner';
 import type { SessionTemplateId } from '../../types/models';
 import type { AppController } from '../../state/useAppData';
 import type { ShoppingController } from '../../state/useShopping';
+import type { FoodPlannerController } from '../../state/useFoodPlanner';
+import { currentCycle, plannerState } from '../../lib/foodPlanner/cycle';
+import { amsterdamDate, nextCycleStart } from '../../lib/foodPlanner/schedule';
+import { formatSlot } from '../../lib/foodPlanner/delivery';
 import type { Page } from '../../components/AppShell';
 import { toDateKey } from '../../lib/date';
 import { acceptSuggestedTargets, createPlan, dismissUpgradeNotice, recalculateTargets } from '../../lib/project73/actions';
@@ -44,7 +48,28 @@ export function QuickWeight({ controller, compact = false }: { controller: AppCo
   );
 }
 
-export function DashboardPage({ controller, shopping, navigate, onStartWorkout }: { controller: AppController; shopping: ShoppingController; navigate: (page: Page, sub?: string) => void; onStartWorkout: (templateId: SessionTemplateId, date?: string) => void }) {
+function PlannerSummary({ controller, planner, navigate }: { controller: AppController; planner: FoodPlannerController; navigate: (page: Page, sub?: string) => void }) {
+  const state = plannerState(controller.data);
+  const today = amsterdamDate();
+  const cycle = currentCycle(state, today);
+  const openQuestions = state.questions.filter((question) => !question.answer).length;
+  const next = state.settings.firstCycleDate > today ? state.settings.firstCycleDate : nextCycleStart(today, state.settings);
+  return (
+    <article className="p73-card">
+      <div className="p73-card-head"><div><p className="p73-kicker">Food Planner</p><h2>{cycle ? `Cyclus ${shortDate(cycle.startDate)} – ${shortDate(cycle.endDate)}` : `Eerste cyclus ${shortDate(next)}`}</h2>
+        <p>{cycle ? (cycle.cartNote ?? 'Menu gepland.') : 'De app plant elke 3 dagen eten, drinken en huishouden en vult je Picnic-mandje.'}</p></div><CalendarDays size={20} color="var(--muted)" /></div>
+      {cycle ? <div className="stat-row">
+        <Stat label="Eten + drinken" value={cycle.budget ? euro(cycle.budget.foodAndDrinksCents) : '—'} hint={cycle.budget ? (cycle.budget.overBudgetCents > 0 ? `${euro(cycle.budget.overBudgetCents)} boven budget` : `budget ${euro(cycle.budget.budgetCents)}`) : undefined} />
+        <Stat label="Bezorging" value={cycle.delivery ? (cycle.delivery.approved ? 'Goedgekeurd' : 'Wacht op akkoord') : 'Nog kiezen'} hint={cycle.delivery ? formatSlot(cycle.delivery) : undefined} />
+        <Stat label="Vragen" value={openQuestions ? `${openQuestions} open` : 'Geen'} />
+      </div> : null}
+      {planner.message ? <div style={{ marginTop: 10 }}><Notice tone={planner.message.tone} title={planner.message.text} /></div> : null}
+      <div className="p73-row" style={{ marginTop: 14 }}><button type="button" className="p73-btn secondary block" onClick={() => navigate('planner', 'overview')}>Open Food Planner <ArrowRight size={14} /></button></div>
+    </article>
+  );
+}
+
+export function DashboardPage({ controller, shopping, planner, navigate, onStartWorkout }: { controller: AppController; shopping: ShoppingController; planner: FoodPlannerController; navigate: (page: Page, sub?: string) => void; onStartWorkout: (templateId: SessionTemplateId, date?: string) => void }) {
   const { data } = controller;
   const today = toDateKey();
   const overview = useMemo(() => weightOverview(data, today), [data, today]);
@@ -144,6 +169,8 @@ export function DashboardPage({ controller, shopping, navigate, onStartWorkout }
             </div>
             <p className="muted small" style={{ margin: '12px 0 0' }}>“Gegeten” telt alleen wat je hebt bevestigd. Geplande maaltijden tellen nooit automatisch mee.</p>
           </article>
+
+          <PlannerSummary controller={controller} planner={planner} navigate={navigate} />
 
           {trainingToday && training ? (
             <article className="p73-card">

@@ -1,5 +1,6 @@
 import type { Recipe } from '../../types/project73';
 import { ingredientMap } from './ingredients';
+import { plannerRecipes } from '../foodPlanner/recipes';
 
 /**
  * Built-in recipes. Amounts are per serving in the ingredient's unit (raw/dry weight).
@@ -160,4 +161,34 @@ const recipeData: Recipe[] = [
   },
 ];
 
-export const builtinRecipes: Recipe[] = recipeData.map((recipe) => ({ ...recipe, source: 'builtin', image: recipe.image ?? ingredientMap.get(recipe.ingredients[0].ingredientId)?.image }));
+/** Food-planner metadata for the original recipes (cuisine, flavours, protein, carb base). */
+const ORIGINAL_META: Record<string, Partial<Recipe>> = {
+  kwark_havermout_aardbei: { cuisine: 'nederlands', flavors: ['fris'], mainProtein: 'magere_kwark', carbBase: 'havermout' },
+  roerei_volkorenbrood: { cuisine: 'nederlands', flavors: ['hartig'], mainProtein: 'eieren', carbBase: 'volkorenbrood' },
+  overnight_oats_skyr: { cuisine: 'internationaal', flavors: ['fris'], mainProtein: 'skyr', carbBase: 'havermout', yieldServings: 2 },
+  skyr_banaan_havermout: { cuisine: 'scandinavisch', flavors: ['mild'], mainProtein: 'skyr', carbBase: 'havermout' },
+  omelet_wrap_spinazie: { cuisine: 'internationaal', flavors: ['hartig'], mainProtein: 'eieren', carbBase: 'volkoren_wraps' },
+  kwark_appel_kaneel: { cuisine: 'nederlands', flavors: ['mild'], mainProtein: 'magere_kwark', carbBase: 'havermout' },
+  kipwraps_tzatziki: { cuisine: 'grieks', flavors: ['fris'], mainProtein: 'kipfilet', carbBase: 'volkoren_wraps' },
+  tonijn_ei_salade: { cuisine: 'mediterraan', flavors: ['fris'], mainProtein: 'tonijn', carbBase: null },
+  brood_hummus_kip: { cuisine: 'midden_oosters', flavors: ['mild'], mainProtein: 'kipfilet', carbBase: 'volkorenbrood' },
+  kip_rijst_bowl: { cuisine: 'internationaal', flavors: ['umami'], mainProtein: 'kipfilet', carbBase: 'rijst', tags: ['afhaal_stijl'] },
+  cottage_wrap_kip: { cuisine: 'internationaal', flavors: ['mild'], mainProtein: 'kipfilet', carbBase: 'volkoren_wraps' },
+  zalm_krieltjes_broccoli: { cuisine: 'nederlands', flavors: ['mild'], mainProtein: 'zalmfilet', carbBase: 'krieltjes' },
+  gehakt_rijst_wokgroente: { cuisine: 'internationaal', flavors: ['umami'], mainProtein: 'rundergehakt', carbBase: 'rijst', tags: ['afhaal_stijl'] },
+  pasta_kip_tomaat: { cuisine: 'italiaans', flavors: ['hartig'], mainProtein: 'kipfilet', carbBase: 'volkoren_pasta' },
+  airfryer_kip_bimi: { cuisine: 'internationaal', flavors: ['hartig'], mainProtein: 'kipfilet', carbBase: 'rijst' },
+  kip_traybake: { cuisine: 'mediterraan', flavors: ['kruiden'], mainProtein: 'kipfilet', carbBase: 'krieltjes' },
+  chili_light: { cuisine: 'mexicaans', flavors: ['pittig', 'kruidig'], mainProtein: 'rundergehakt', carbBase: 'rijst', yieldServings: 3, freezable: true },
+  zalm_rijst_sperzie: { cuisine: 'internationaal', flavors: ['mild'], mainProtein: 'zalmfilet', carbBase: 'rijst' },
+  ovenfrittata: { cuisine: 'italiaans', flavors: ['hartig'], mainProtein: 'eieren', carbBase: null, yieldServings: 2 },
+  burrito_bowl: { cuisine: 'mexicaans', flavors: ['pittig'], mainProtein: 'rundergehakt', carbBase: 'volkoren_wraps' },
+  zoete_aardappel_kip: { cuisine: 'internationaal', flavors: ['mild'], mainProtein: 'kipfilet', carbBase: 'zoete_aardappel' },
+};
+
+function withMeta(recipe: Recipe): Recipe {
+  const meta = ORIGINAL_META[recipe.id] ?? {};
+  return { ...recipe, ...meta, tags: [...new Set([...recipe.tags, ...(meta.tags ?? [])])], complexity: recipe.complexity ?? meta.complexity ?? (recipe.totalMinutes <= 30 ? 'quick' : 'normal'), sourceName: recipe.sourceName ?? 'Project 75 basisrecept' };
+}
+
+export const builtinRecipes: Recipe[] = [...recipeData, ...plannerRecipes].map((recipe) => withMeta({ ...recipe, source: 'builtin', image: recipe.image ?? ingredientMap.get(recipe.ingredients[0].ingredientId)?.image }));

@@ -1,5 +1,6 @@
 import type { PlanningPreferences, Project73Data } from '../../types/project73';
 import { DEFAULT_METABOLIC_SETTINGS } from './metabolism';
+import { createFoodPlannerState } from '../foodPlanner/state';
 
 export const DEFAULT_PLANNING_PREFERENCES: PlanningPreferences = {
   version: 1,
@@ -32,5 +33,6 @@ export function createProject73Defaults(now = new Date().toISOString()): Project
     favoriteRecipeIds: [],
     pantry: [],
     shoppingStatus: null,
+    foodPlanner: createFoodPlannerState(now),
   };
 }

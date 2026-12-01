@@ -138,6 +138,8 @@ export function createLiveAdapter(options: LiveOptions): PicnicAdapter {
         mts: cart.mts,
         minimumOrderValueCents: cart.minimumOrderValue,
         selectedSlotId: cart.selectedSlot?.slotId ?? null,
+        feesCents: Array.isArray(cart.fees) ? cart.fees.reduce((sum, fee) => sum + (Number.isFinite(fee.amount) ? fee.amount : 0), 0) : null,
+        depositCents: Number.isFinite(cart.depositTotal) ? cart.depositTotal : null,
         source: 'picnic',
       } satisfies CartSnapshot;
     },
