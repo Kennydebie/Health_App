@@ -1,3 +1,4 @@
+import { BASIC_PRODUCT_IDS, STANDARD_SPICE_IDS } from '../../data/foodPlanner/catalog';
 import { getIngredient } from '../../data/project73/ingredients';
 import type { CycleFeedback, FoodPlannerSettings, FreezerPortion, MealHistoryEntry, QuestionAnswer, TasteProfile } from '../../types/foodPlanner';
 import type { AppData } from '../../types/models';
@@ -54,7 +55,10 @@ export function setStock(itemId: string, status: 'out' | 'low' | 'present', at =
 export function completeSpiceSetup(missing: string[], at = nowIso()): Transform {
   return (data) => {
     const state = plannerState(data);
-    return withPlanner(data, { ...state, staplesSetupDone: true, inventory: setupStaples(state.inventory, getIngredient, at, missing) });
+    const setupIds = new Set<string>([...STANDARD_SPICE_IDS, ...BASIC_PRODUCT_IDS]);
+    // Open questions about these items are answered by the set-up itself.
+    const questions = state.questions.map((item) => !item.answer && setupIds.has(item.itemId) ? { ...item, answer: (missing.includes(item.itemId) ? 'no' : 'yes') as QuestionAnswer, answeredAt: at } : item);
+    return withPlanner(data, { ...state, staplesSetupDone: true, questions, inventory: setupStaples(state.inventory, getIngredient, at, missing) });
   };
 }
 
@@ -113,7 +117,8 @@ export function replacePlannerMeal(mealId: string, at = nowIso()): (data: AppDat
     if (!replaced.recipeId) return data;
     const mealPlans = data.mealPlans.map((item) => item.id === plan.id ? replaced.plan : item);
     let next = recordSignal({ ...data, mealPlans }, { kind: 'meal_replaced', recipeId: meal.recipeId, cycleStart: cycle?.id }, at);
-    const nextState = plannerState(next);
+    let nextState = plannerState(next);
+    if (cycle) nextState = { ...nextState, cycles: nextState.cycles.map((item) => item.id === cycle.id ? { ...item, cartStaleAt: at, updatedAt: at } : item) };
     const recipes = new Map(allRecipes(next).map((recipe) => [recipe.id, recipe]));
     next = withPlanner(next, syncHistory(nextState, next.mealPlans, recipes, getIngredient, nutritionOverrides(next), at));
     return next;

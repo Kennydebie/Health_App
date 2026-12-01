@@ -216,6 +216,8 @@ export interface PlanningCycle {
   delivery?: DeliveryProposal | null;
   deliveryNote?: string;
   cartSyncedAt?: string;
+  /** Set when the menu changes after planning ("Vervang gerecht"); the cart is stale until the next sync. */
+  cartStaleAt?: string;
   cartNote?: string;
   /** First day of meals for this cycle (after the delivery). */
   mealWindowStart: string;

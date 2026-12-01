@@ -150,6 +150,10 @@ describe('6–7. spices at home and uncertain stock', () => {
     const questions = plannerState(before.data).questions;
     expect(questions.some((question) => getIngredient(question.itemId)?.staple)).toBe(true);
     expect(questions.length).toBeLessThanOrEqual(5);
+    // Doing the spice set-up later answers those open questions too.
+    const setupLater = plannerState(completeSpiceSetup([], NOW.toISOString())(before.data));
+    const standardIds = new Set<string>([...STANDARD_SPICE_IDS, ...BASIC_PRODUCT_IDS]);
+    expect(setupLater.questions.filter((question) => standardIds.has(question.itemId) && !question.answer)).toHaveLength(0);
     const afterSetup = completeSpiceSetup([], NOW.toISOString())(fresh());
     const after = plan(afterSetup, '2026-12-01');
     // Standard spices and basics are now at home: no questions and nothing bought. Special spices
@@ -226,6 +230,9 @@ describe('9. replacing one dish', () => {
     expect(state.signals.at(-1)?.kind).toBe('meal_replaced');
     expect(state.taste.blockedRecipeIds).not.toContain(dinner.recipeId);
     expect(state.taste.recipeScores[dinner.recipeId]).toBeGreaterThan(-0.3);
+    // The cart is marked stale until the next "Werk mandje bij".
+    const cycle = state.cycles.find((item) => item.mealPlanId === created.plan.id)!;
+    expect(cycle.cartStaleAt).toBe(NOW.toISOString());
   });
 });
 

@@ -110,7 +110,9 @@ function BudgetCard({ cycle }: { cycle: PlanningCycle }) {
 
 function QuestionsCard({ controller }: { controller: AppController }) {
   const state = plannerState(controller.data);
-  const open = state.questions.filter((question) => !question.answer).slice(-6);
+  // Until the one-time spice set-up is done, that card covers the standard spices and basics.
+  const setupIds = new Set<string>([...STANDARD_SPICE_IDS, ...BASIC_PRODUCT_IDS]);
+  const open = state.questions.filter((question) => !question.answer && (state.staplesSetupDone || !setupIds.has(question.itemId))).slice(-6);
   if (!open.length) return null;
   return (
     <article className="p73-card">
@@ -151,7 +153,7 @@ function MenuCard({ cycle, controller, planner }: { cycle: PlanningCycle; contro
   const today = amsterdamDate();
   if (!plan) return null;
   const dates = [...new Set(plan.meals.map((meal) => meal.date))].sort();
-  const replaced = plan.updatedAt > (cycle.cartSyncedAt ?? cycle.createdAt);
+  const replaced = Boolean(cycle.cartStaleAt && cycle.cartStaleAt > (cycle.cartSyncedAt ?? ''));
   return (
     <article className="p73-card">
       <div className="p73-card-head">
@@ -261,10 +263,10 @@ function Overview({ controller, planner, shopping }: { controller: AppController
         {cycle ? <MenuCard cycle={cycle} controller={controller} planner={planner} /> : null}
       </div>
       <div className="p73-span-5 p73-stack" style={{ gap: 18 }}>
+        <SpiceSetupCard controller={controller} />
         <QuestionsCard controller={controller} />
         {cycle ? <DeliveryCard cycle={cycle} controller={controller} planner={planner} shopping={shopping} /> : null}
         {cycle ? <BudgetCard cycle={cycle} /> : null}
-        <SpiceSetupCard controller={controller} />
         {previous ? <FeedbackCard key={previous.id} cycle={previous} controller={controller} /> : null}
       </div>
     </div>
