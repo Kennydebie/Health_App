@@ -1,28 +1,31 @@
 import { allIngredients, getIngredient } from '../../src/data/project73/ingredients';
 import { mergeAppData } from '../../src/lib/appDataIntegrity';
 import { budgetMessage, budgetSummary, budgetCategory } from '../../src/lib/foodPlanner/budget';
-import { createCycle, cycleRequirements, plannerInput, plannerState, withPlanner } from '../../src/lib/foodPlanner/cycle';
-import { syncHistory } from '../../src/lib/foodPlanner/history';
-import { shiftPlan } from '../../src/lib/foodPlanner/cyclePlanner';
+import { createCycle, cycleRequirements, prepareCycleInput, plannerState, withPlanner } from '../../src/lib/foodPlanner/cycle';
+import { generateCycleCandidates, scoreCyclePlan, shiftPlan } from '../../src/lib/foodPlanner/cyclePlanner';
+import { validatePlanNutrition } from '../../src/lib/foodPlanner/nutritionValidation';
 import { formatSlot, proposalFromSlot, proposeDelivery } from '../../src/lib/foodPlanner/delivery';
-import { recordPurchases, recordUsage, upsertInventory } from '../../src/lib/foodPlanner/inventory';
+import { upsertInventory } from '../../src/lib/foodPlanner/inventory';
 import { learnFromSignal } from '../../src/lib/foodPlanner/preferences';
-import { amsterdamDate, decideRun } from '../../src/lib/foodPlanner/schedule';
+import { amsterdamDate, cycleStartFor, decideRun, zonedParts } from '../../src/lib/foodPlanner/schedule';
+import { nextResearchDate, researchDueSlot } from '../../src/lib/foodPlanner/researchSettings';
 import { normalizeFoodPlanner } from '../../src/lib/foodPlanner/state';
 import { isAcceptableProduct, shoppingTotals } from '../../src/lib/project73/grocery';
 import { packageCoverage, parsePackageSize } from '../../src/lib/project73/units';
 import { allRecipes, nutritionOverrides } from '../../src/lib/project73/selectors';
+import { eligibleRecipes } from '../../src/lib/project73/mealPlanner';
 import { APP_DATA_VERSION, restoreGoal75, withProject73Fields } from '../../src/lib/project73/upgrade';
 import type { FoodPlannerState, ImplicitSignal, PlanningCycle, PlanningRunLog } from '../../src/types/foodPlanner';
 import type { AppData } from '../../src/types/models';
-import type { MealPlan } from '../../src/types/project73';
+import type { MealPlan, Recipe } from '../../src/types/project73';
+import type { ResearchCandidateScore, ResearchRoundSummary } from '../../src/types/research';
 import type { CartSnapshot, CompletedPurchase, IngredientRequirement, ShoppingItem, ShoppingPlan } from '../../src/types/shopping';
 import { DataConflictError, readUserData, writeUserData, type D1Database, type StoredSnapshot } from '../dataStore';
 import type { AssistantEnv } from './assistant';
 import { mapWithConcurrency } from './http';
-import { bestBudgetSwap, MAX_BUDGET_SWAPS, swapCandidates } from '../../src/lib/foodPlanner/budgetSwap';
 import { PicnicIntegrationError, type PicnicAdapter } from './picnicAdapter';
-import { discoverRecipes } from './recipeDiscovery';
+import { researchRecipes } from './researchAgent';
+import { ResearchClient } from './researchClient';
 import { applyCartPlan, itemForRequirement, markExpiredOnAuthError, picnicMode, resolveAdapter, type Project73Deps, type Project73Env, type ResolvedAdapter } from './routes';
 import * as store from './store';
 
@@ -36,6 +39,7 @@ import * as store from './store';
 
 export interface PlannerEnv extends Project73Env, AssistantEnv {
   DB?: D1Database;
+  FOOD_RESEARCH_PROJECT_MONTHLY_LIMIT_USD?: string;
 }
 
 export type RunOutcome = PlanningRunLog['outcome'];
@@ -93,12 +97,31 @@ interface CartStepInput {
   sameCycle: boolean;
   autoCart: boolean;
   now: string;
-  /** Budget fixer: proposes a cheaper dinner for the priced list (new requirements + a note), or null. */
-  optimize?: (items: ShoppingItem[], price: (requirements: IngredientRequirement[]) => Promise<ShoppingItem[]>) => Promise<{ requirements: IngredientRequirement[]; note: string; accept: () => void } | null>;
+  quotedItems?: ShoppingItem[];
+  nutritionPassed?: boolean;
+  shoppingId?: string;
 }
 
 function itemProductIds(item: ShoppingItem) {
   return item.lines.map((line) => line.product.productId);
+}
+
+function missingItems(items: ShoppingItem[]) {
+  return items.filter((item) => item.netAmount > 0 && !['covered_by_pantry', 'staple_at_home', 'removed'].includes(item.status) && (item.status !== 'matched' || item.purchasedAmount + 0.001 < item.netAmount || item.lines.some((line) => line.product.isUnavailable || line.product.priceCents <= 0)));
+}
+
+function quoteRequirements(env: PlannerEnv, userId: string, data: AppData, adapter: PicnicAdapter, deadline = Infinity) {
+  const cache = new Map<string, Promise<ShoppingItem>>();
+  return async (requirements: IngredientRequirement[], mode: 'balanced' | 'cheapest') => mapWithConcurrency(requirements, 3, async (requirement) => {
+    if (Date.now() >= deadline) throw new Error('pricing_time_limit');
+    const key = JSON.stringify([mode, requirement.ingredientId, requirement.amount, requirement.netAmount, requirement.pantryAmount, requirement.staple]);
+    let response = cache.get(key);
+    if (!response) {
+      response = itemForRequirement(env, userId, adapter, requirement, { mode, staplesAtHome: true, allergens: data.planningPreferences.allergens, searchMaxAgeMs: 30 * 60_000 });
+      cache.set(key, response);
+    }
+    return { ...await response, meals: requirement.meals };
+  });
 }
 
 export async function buildAndSyncCart(input: CartStepInput): Promise<CartStepResult> {
@@ -109,7 +132,7 @@ export async function buildAndSyncCart(input: CartStepInput): Promise<CartStepRe
   const allergens = data.planningPreferences.allergens;
   const signals: CartStepResult['signals'] = [];
   const notes: string[] = [];
-  const match = (requirement: IngredientRequirement, mode: 'balanced' | 'cheapest') => itemForRequirement(env, userId, adapter, requirement, { mode, staplesAtHome: true, allergens });
+  const match = (requirement: IngredientRequirement, mode: 'balanced' | 'cheapest') => itemForRequirement(env, userId, adapter, requirement, { mode, staplesAtHome: true, allergens, searchMaxAgeMs: 30 * 60_000 });
 
   const euros = (cents: number) => `€${(cents / 100).toFixed(2).replace('.', ',')}`;
   // Prices a list: balanced packages first; over budget, food and drinks are re-picked cheapest.
@@ -132,18 +155,8 @@ export async function buildAndSyncCart(input: CartStepInput): Promise<CartStepRe
     return { items: priced, summary, saved };
   };
 
-  let priced = await priceList(input.requirements);
+  const priced = input.quotedItems ? { items: input.quotedItems, saved: 0 } : await priceList(input.requirements);
   if (priced.saved > 0) notes.push(`Goedkopere verpakkingen gekozen om dichter bij je budget te blijven (−${euros(priced.saved)}).`);
-  // Still over budget: at most two cheaper dinner swaps, each followed by a fresh price check.
-  for (let swap = 0; swap < MAX_BUDGET_SWAPS && priced.summary.overBudgetCents > 0 && input.optimize; swap += 1) {
-    const proposal = await input.optimize(priced.items, (requirements) => mapWithConcurrency(requirements, 3, (requirement) => match(requirement, 'cheapest')));
-    if (!proposal) break;
-    const repriced = await priceList(proposal.requirements);
-    if (repriced.summary.foodAndDrinksCents >= priced.summary.foodAndDrinksCents) break;
-    proposal.accept();
-    notes.push(`${proposal.note} Dat scheelt ${euros(priced.summary.foodAndDrinksCents - repriced.summary.foodAndDrinksCents)}.`);
-    priced = repriced;
-  }
   let items = priced.items;
 
   // Keep the user's own choices from the previous version of this cycle's list.
@@ -156,7 +169,10 @@ export async function buildAndSyncCart(input: CartStepInput): Promise<CartStepRe
   }
 
   const cartApplied: Record<string, number> = {};
-  const cartAllowed = input.autoCart && (!resolved.demo || picnicMode(env) === 'mock');
+  const priceCheck = budgetSummary({ items, source: adapter.source }, getIngredient, settings.foodBudgetCents);
+  const missing = missingItems(items);
+  const blocked = input.nutritionPassed === false ? 'De voedingscontrole vraagt aandacht.' : priceCheck.overBudgetCents > 0 ? 'Eten en drinken komen boven je budget uit.' : missing.length ? `Niet alle producten zijn passend en beschikbaar: ${missing.map((item) => item.name).join(', ')}.` : null;
+  const cartAllowed = input.autoCart && !blocked && (!resolved.demo || picnicMode(env) === 'mock');
   if (cartAllowed) {
     const cart = await adapter.getCart();
     const counts = cartCounts(cart);
@@ -176,7 +192,7 @@ export async function buildAndSyncCart(input: CartStepInput): Promise<CartStepRe
   }
 
   const shopping: ShoppingPlan = {
-    id: input.sameCycle && previous ? previous.id : `shop_${crypto.randomUUID()}`,
+    id: input.shoppingId ?? (input.sameCycle && previous ? previous.id : `shop_${crypto.randomUUID()}`),
     mealPlanId: cycle.mealPlanId,
     createdAt: input.sameCycle && previous ? previous.createdAt : now,
     updatedAt: now,
@@ -193,7 +209,7 @@ export async function buildAndSyncCart(input: CartStepInput): Promise<CartStepRe
 
   if (!cartAllowed) {
     const budget = budgetSummary(shopping, getIngredient, settings.foodBudgetCents, null);
-    const cartNote = !input.autoCart
+    const cartNote = blocked ? `${blocked} Het mandje is niet gewijzigd.` : !input.autoCart
       ? 'Automatisch mandje vullen staat uit. Vul het mandje vanuit de boodschappenlijst.'
       : 'Picnic is niet gekoppeld: de lijst gebruikt voorbeeldprijzen en je mandje is niet gevuld. Koppel Picnic in Instellingen.';
     return { shopping, cart: null, status: input.autoCart ? 'needs_attention' : 'planned', cartNote, budget, signals, notes: [...notes, budgetMessage(budget)] };
@@ -266,25 +282,6 @@ export function importCompletedPurchases(state: FoodPlannerState, purchases: Com
   return { state: { ...state, inventory, cycles, importedPurchaseIds: [...state.importedPurchaseIds, ...importedIds] }, imported: importedIds.length };
 }
 
-/**
- * Fallback for an adapter without order history: the previous cycle's cart was filled by the app
- * and none of those units are in the cart any more (the order was placed and delivered). Those
- * products are then recorded as bought (status "aanwezig").
- */
-export function inferPurchases(state: FoodPlannerState, previousCycle: PlanningCycle | undefined, previousShopping: ShoppingPlan | null, cart: CartSnapshot | null, today: string, now: string): FoodPlannerState {
-  if (!previousCycle || previousCycle.purchasesRecorded || !previousShopping || !cart || !previousCycle.cartSyncedAt) return state;
-  if (today < previousCycle.mealWindowStart) return state;
-  const counts = cartCounts(cart);
-  const applied = Object.entries(previousShopping.cartApplied).filter(([, count]) => count > 0);
-  if (!applied.length || applied.some(([productId]) => (counts.get(productId) ?? 0) > 0)) return state;
-  const purchases = previousShopping.items.filter((item) => item.status === 'matched').map((item) => ({ itemId: item.ingredientId, amount: item.purchasedAmount }));
-  return {
-    ...state,
-    inventory: recordPurchases(state.inventory, purchases, getIngredient, now),
-    cycles: state.cycles.map((cycle) => cycle.id === previousCycle.id ? { ...cycle, purchasesRecorded: true, status: 'completed', updatedAt: now } : cycle),
-  };
-}
-
 // ── Writing back ───────────────────────────────────────────────────────────
 
 /** Writes with optimistic concurrency; on a conflict the newest stored data is merged in. */
@@ -299,7 +296,8 @@ export async function commitData(db: D1Database, userId: string, base: StoredSna
       const remote = plannerData(error.snapshot.data) ?? error.snapshot.data;
       const merged = mergeAppData(remote, next).data;
       // Settings changed on a device win over the copy this run started with.
-      data = { ...merged, foodPlanner: { ...normalizeFoodPlanner(merged.foodPlanner), settings: normalizeFoodPlanner(remote.foodPlanner).settings } };
+      const currentPlanner = normalizeFoodPlanner(remote.foodPlanner);
+      data = { ...merged, profile: remote.profile, activeGoal: remote.activeGoal, metabolicSettings: remote.metabolicSettings, planningPreferences: remote.planningPreferences, foodPlanner: { ...normalizeFoodPlanner(merged.foodPlanner), settings: currentPlanner.settings, researchSettings: currentPlanner.researchSettings } };
       revision = error.snapshot.revision;
     }
   }
@@ -328,152 +326,336 @@ function withSignals(state: FoodPlannerState, signals: CartStepResult['signals']
 export interface RunOptions {
   trigger: PlanningCycle['trigger'];
   now?: Date;
+  forceResearch?: boolean;
+  fetcher?: typeof fetch;
 }
 
-export async function runPlanner(env: PlannerEnv, deps: Project73Deps, userId: string, options: RunOptions): Promise<RunResult> {
-  if (!env.DB) return { outcome: 'failed', message: 'Opslag niet beschikbaar.', cycleStart: null };
-  const db = env.DB;
+function researchMonthStart(now: Date) {
+  const localMonth = amsterdamDate(now).slice(0, 7);
+  const localMidnight = new Date(localMonth + '-01T00:00:00Z');
+  const hour = zonedParts(localMidnight).hour;
+  return new Date(localMidnight.getTime() - hour * 3600000).toISOString();
+}
+
+function newRound(cycleStart: string, dueSlot: string, now: string, settings: ResearchRoundSummary['settings'], trigger: RunOptions['trigger'], reserve: number): ResearchRoundSummary {
+  return {
+    id: 'research_' + crypto.randomUUID(), cycleStart, dueSlot, trigger,
+    startedAt: now, updatedAt: now, finishedAt: null, status: 'running', phase: 'claimed', settings,
+    reservedCostMicrousd: reserve, actualCostMicrousd: 0, uncertainCost: false,
+    calls: [], sources: [], recipesConsidered: 0, recipesAccepted: 0, candidates: [],
+    selectedCandidateId: null, selectedMealPlanId: null, selectedRecipeIds: [], limitReason: null, notes: [],
+  };
+}
+
+function saveRound(db: D1Database, userId: string, round: ResearchRoundSummary) {
+  round.updatedAt = new Date().toISOString();
+  return store.saveResearchRound(db, userId, round);
+}
+
+async function finishRound(db: D1Database, userId: string, round: ResearchRoundSummary, status: 'completed' | 'blocked' | 'failed') {
+  round.status = status;
+  round.phase = status;
+  round.finishedAt = new Date().toISOString();
+  if (!round.uncertainCost) round.reservedCostMicrousd = round.actualCostMicrousd;
+  await saveRound(db, userId, round);
+}
+
+async function compareMenus(env: PlannerEnv, userId: string, data: AppData, options: Parameters<typeof createCycle>[1], resolved: ResolvedAdapter | null, round: ResearchRoundSummary, save: () => Promise<void>) {
+  round.phase = 'comparing';
+  await save();
+  const { input, state } = prepareCycleInput(data, options);
+  const recipes = new Map(input.recipes.map((recipe) => [recipe.id, recipe]));
+  const candidates = generateCycleCandidates(input, round.settings.maxCandidatePlans)
+    .map((result) => ({ result, base: scoreCyclePlan(result, input) }))
+    .sort((a, b) => b.base.total - a.base.total);
+  const trialData = { ...data, customRecipes: [...data.customRecipes, ...(options.discovered ?? [])] };
+  const previews = candidates.map(({ result, base }) => {
+    const score: ResearchCandidateScore = {
+      id: result.candidateId, score: base.total, eligible: base.valid, ...base.metrics,
+      foodDrinkCostCents: null, householdCostCents: null, unavailableCount: 0, pricedAt: null,
+      recipeIds: result.plan.meals.map((meal) => meal.recipeId),
+      mealNames: result.plan.meals.map((meal) => recipes.get(meal.recipeId)?.name ?? meal.recipeId),
+      warnings: [...base.reasons, ...result.validation.issues.map((issue) => issue.message)].slice(0, 12),
+    };
+    return { result, score, items: undefined as ShoppingItem[] | undefined, feasible: false };
+  });
+  const quoteValid = resolved && (!resolved.demo || picnicMode(env) === 'mock');
+  if (quoteValid) {
+    round.phase = 'pricing';
+    await save();
+    const deadline = Date.parse(round.startedAt) + round.settings.maxSeconds * 1000;
+    const quote = quoteRequirements(env, userId, data, resolved.adapter, deadline);
+    // Each speculative cycle uses the untouched stock snapshot. Only the winner reserves leftovers.
+    const shortlisted = [...previews].sort((a, b) => Number(b.score.eligible) - Number(a.score.eligible) || b.score.score - a.score.score).slice(0, round.settings.maxPricedPlans);
+    // Include a basket with fewer different food products so price research can find real savings.
+    const packageCount = (candidate: typeof previews[number]) => new Set(candidate.score.recipeIds.flatMap((id) => recipes.get(id)?.ingredients.filter((item) => !item.optional && !getIngredient(item.ingredientId)?.staple).map((item) => item.ingredientId) ?? [])).size;
+    const compact = [...previews].filter((candidate) => candidate.score.eligible).sort((a, b) => packageCount(a) - packageCount(b))[0];
+    if (compact && !shortlisted.includes(compact)) shortlisted[shortlisted.length - 1] = compact;
+    for (const candidate of shortlisted) {
+      if (Date.now() >= deadline) { round.limitReason ??= 'pricing_time_limit'; break; }
+      const preview = createCycle(trialData, { ...options, selected: candidate.result });
+      try {
+        let items = await quote(preview.requirements, 'balanced');
+        let summary = budgetSummary({ items, source: resolved.adapter.source }, getIngredient, state.settings.foodBudgetCents);
+        if (summary.overBudgetCents > 0) {
+          const cheaper = await quote(preview.requirements, 'cheapest');
+          const optimized = budgetSummary({ items: cheaper, source: resolved.adapter.source }, getIngredient, state.settings.foodBudgetCents);
+          if (optimized.foodAndDrinksCents < summary.foodAndDrinksCents && missingItems(cheaper).length <= missingItems(items).length) { items = cheaper; summary = optimized; }
+        }
+        const unavailable = missingItems(items).length;
+        const wasteCents = items.filter((item) => item.wasteRisk === 'high').reduce((sum, item) => sum + Math.max(0, item.costCents - item.consumedCostCents), 0);
+        const scored = scoreCyclePlan(candidate.result, input, { foodDrinkCostCents: summary.foodAndDrinksCents, unavailableCount: unavailable, wasteCents });
+        candidate.items = items;
+        candidate.feasible = scored.valid && !unavailable && !summary.overBudgetCents;
+        Object.assign(candidate.score, { score: scored.total, foodDrinkCostCents: summary.foodAndDrinksCents, householdCostCents: summary.householdCents, unavailableCount: unavailable, pricedAt: new Date().toISOString(), warnings: [...scored.reasons, ...candidate.result.validation.issues.map((issue) => issue.message)].slice(0, 12), priceSource: resolved.adapter.source });
+      } catch (error) {
+        await markExpiredOnAuthError(env, userId, error);
+        round.notes.push('Een kandidaat kon niet volledig worden geprijsd.');
+        if (error instanceof PicnicIntegrationError && error.kind === 'auth') break;
+      }
+    }
+  }
+  const winner = previews.sort((a, b) => Number(b.feasible) - Number(a.feasible) || Number(b.score.eligible) - Number(a.score.eligible) || Number(Boolean(b.items)) - Number(Boolean(a.items)) || b.score.score - a.score.score)[0];
+  if (!winner) throw new Error('Geen menu gegenereerd.');
+  round.candidates = previews.map((candidate) => candidate.score);
+  round.selectedCandidateId = winner.score.id;
+  round.selectedMealPlanId = winner.result.plan.id;
+  round.selectedRecipeIds = [...new Set(winner.score.recipeIds)];
+  return winner;
+}
+
+async function writeWinnerCart(env: PlannerEnv, userId: string, snapshot: StoredSnapshot, round: ResearchRoundSummary, resolved: ResolvedAdapter | null, items?: ShoppingItem[]) {
+  const db = env.DB!;
+  const fresh = await readUserData(db, userId);
+  if (fresh.revision !== snapshot.revision) items = undefined;
+  snapshot = fresh;
+  const data = plannerData(snapshot.data);
+  if (!data) throw new Error('Geen opgeslagen account gevonden.');
+  const state = plannerState(data);
+  const cycle = state.cycles.find((item) => item.id === round.cycleStart && item.researchId === round.id);
+  const plan = data.mealPlans.find((item) => item.id === cycle?.mealPlanId);
+  if (!cycle || !plan) throw new Error('Het opgeslagen menu is gewijzigd.');
+  if (cycle.status === 'cart_ready' || cycle.status === 'ordered' || cycle.status === 'completed') {
+    await finishRound(db, userId, round, 'completed');
+    return { snapshot, message: cycle.cartNote ?? 'Het menu en mandje staan al klaar.' };
+  }
+  if (!resolved) {
+    const message = 'Menu opgeslagen. Picnic is niet gekoppeld of niet bereikbaar. Controleer de verbinding voor live prijzen.';
+    const nextState = updateCycle(state, cycle.id, (item) => ({ ...item, status: 'needs_attention', cartNote: message, updatedAt: new Date().toISOString() }));
+    const saved = await commitData(db, userId, snapshot, withPlanner(data, nextState), 'research_connection_' + round.id);
+    await finishRound(db, userId, round, 'blocked');
+    return { snapshot: saved, message };
+  }
+  const today = amsterdamDate();
+  const previousCycle = [...state.cycles].filter((item) => item.startDate < cycle.startDate).sort((a, b) => b.startDate.localeCompare(a.startDate))[0];
+  const previousId = cycle.shoppingPlanId ?? previousCycle?.shoppingPlanId;
+  const previous = previousId ? await store.getShoppingPlan(db, userId, previousId) : null;
+  const requirements = cycleRequirements(data, state, plan, cycle, today).requirements;
+  const validPlan = canShopForPlan(data, plan);
+  round.phase = 'cart_sync';
+  round.cartAttempts = (round.cartAttempts ?? 0) + 1;
+  round.shoppingPlanId ??= 'shop_' + round.id;
+  await saveRound(db, userId, round);
+  const step = await buildAndSyncCart({
+    env, userId, data, cycle, requirements, resolved, previous,
+    sameCycle: Boolean(cycle.shoppingPlanId), autoCart: state.settings.autoCart, now: new Date().toISOString(),
+    quotedItems: items, nutritionPassed: validPlan && round.candidates.find((item) => item.id === round.selectedCandidateId)?.eligible !== false,
+    shoppingId: round.shoppingPlanId,
+  });
+  const at = new Date().toISOString();
+  let nextState = withSignals(state, step.signals, at, data);
+  nextState = updateCycle(nextState, cycle.id, (item) => ({
+    ...item, status: step.status, shoppingPlanId: step.shopping?.id, budget: step.budget,
+    cartSyncedAt: step.cartSyncedAt, cartNote: step.cartNote, notes: [...item.notes, ...step.notes], updatedAt: at,
+  }));
+  nextState = addRun(nextState, { at, cycleStart: cycle.id, trigger: round.trigger, outcome: 'created', message: step.cartNote });
+  const saved = await commitData(db, userId, snapshot, withPlanner(data, nextState), 'research_cart_' + round.id);
+  await finishRound(db, userId, round, step.status === 'needs_attention' || step.status === 'cart_partial' ? 'blocked' : 'completed');
+  return { snapshot: saved, message: step.cartNote };
+}
+
+function canShopForPlan(data: AppData, plan: MealPlan) {
+  const recipes = allRecipes(data);
+  const allowed = new Set(eligibleRecipes({ recipes, lookup: getIngredient, preferences: { ...data.planningPreferences, maxPrepMinutes: 60 } }).map((recipe) => recipe.id));
+  const compatible = plan.meals.every((meal) => meal.status === 'skipped' || meal.status === 'replaced' || allowed.has(meal.recipeId));
+  return compatible && validatePlanNutrition(plan, new Map(recipes.map((recipe) => [recipe.id, recipe])), getIngredient, { kcal: data.profile.calorieTarget, protein: data.profile.proteinTarget }, nutritionOverrides(data)).valid;
+}
+
+async function runClaimed(env: PlannerEnv, deps: Project73Deps, userId: string, options: RunOptions): Promise<RunResult> {
+  const db = env.DB!;
   const nowDate = options.now ?? new Date();
   const now = nowDate.toISOString();
   const today = amsterdamDate(nowDate);
   const snapshot = await readUserData(db, userId);
   const data = plannerData(snapshot.data);
-  if (!data) return { outcome: 'skipped_not_due', message: 'Open de app eenmaal zodat je gegevens zijn bijgewerkt.', cycleStart: null };
+  if (!data) return { outcome: 'skipped_not_due', message: 'Open de app eenmaal om je gegevens te synchroniseren.', cycleStart: null };
   const state = plannerState(data);
   const decision = decideRun(nowDate, state.settings, state.cycles, options.trigger);
-  if (!decision.run || !decision.cycleStart) {
-    return { outcome: decision.reason === 'already_planned' ? 'skipped_duplicate' : 'skipped_not_due', message: decision.message, cycleStart: decision.cycleStart, snapshot };
+  const cycleStart = cycleStartFor(today, state.settings);
+  if (!cycleStart || (options.trigger !== 'manual' && !state.settings.autoPlan)) return { outcome: 'skipped_not_due', message: decision.message, cycleStart, snapshot };
+  const existingCycle = state.cycles.find((item) => item.id === cycleStart);
+  const existingRound = existingCycle?.researchId ? await store.readResearchRound(db, userId, existingCycle.researchId) : null;
+  if (existingRound?.status === 'running') {
+    // Winner is in the account already. A crash here must never generate a second menu.
+    if ((existingRound.cartAttempts ?? 0) >= 3) {
+      existingRound.notes.push('Het menu is opgeslagen. Open Boodschappen om de Picnic-verbinding te controleren en het mandje opnieuw bij te werken.');
+      await finishRound(db, userId, existingRound, 'blocked');
+      return { outcome: 'failed', cycleStart, snapshot, message: existingRound.notes.at(-1)! };
+    }
+    const adapter = await resolveAdapter(env, deps, userId, picnicMode(env) === 'mock').catch(() => null);
+    try {
+      const resumed = await writeWinnerCart(env, userId, snapshot, existingRound, adapter instanceof Response ? null : adapter);
+      return { outcome: 'created', cycleStart, ...resumed };
+    } catch (error) {
+      await markExpiredOnAuthError(env, userId, error);
+      return { outcome: 'failed', cycleStart, snapshot, message: 'Het menu is opgeslagen. Het mandje wordt bij de volgende controle opnieuw bekeken.' };
+    }
   }
-  const cycleStart = decision.cycleStart;
-  const runId = `run_${crypto.randomUUID()}`;
-  const existing = await store.claimPlanningRun(db, { id: runId, user_id: userId, cycle_start: cycleStart, run_key: `cycle:${cycleStart}`, trigger: options.trigger });
-  if (existing) return { outcome: 'skipped_duplicate', message: existing.status === 'running' ? 'Deze cyclus wordt al gepland.' : 'Deze cyclus is al gepland.', cycleStart, snapshot };
+  const settings = state.researchSettings;
+  const slot = researchDueSlot(nowDate, state.settings.firstCycleDate, settings);
+  const canResearch = settings.enabled && state.settings.onlineRecipeSearch && Boolean(env.OPENAI_API_KEY);
+  if (canResearch && options.trigger !== 'manual' && zonedParts(nowDate).hour < settings.localHour) {
+    return { outcome: 'skipped_not_due', message: 'Het ingestelde startuur voor onderzoek is nog niet bereikt.', cycleStart, snapshot };
+  }
+  const scheduledSlotDue = canResearch && slot && zonedParts(nowDate).hour >= settings.localHour;
+  const automaticResearch = options.trigger !== 'manual' && scheduledSlotDue;
+  const dueSlot = options.forceResearch ? 'manual:' + today : automaticResearch ? 'research:' + slot : 'menu:' + cycleStart;
+  const doResearch = canResearch && (options.forceResearch || automaticResearch || (options.trigger === 'manual' && !existingCycle));
+  if (!decision.run && !options.forceResearch && !automaticResearch) return { outcome: decision.reason === 'already_planned' ? 'skipped_duplicate' : 'skipped_not_due', message: decision.message, cycleStart, snapshot };
+  const monthStart = researchMonthStart(nowDate);
+  let round = newRound(cycleStart, dueSlot, now, settings, options.trigger, doResearch ? settings.perRoundBudgetMicrousd : 0);
+  const projectLimit = Number(env.FOOD_RESEARCH_PROJECT_MONTHLY_LIMIT_USD ?? 100);
+  const projectLimitMicrousd = Number.isFinite(projectLimit) && projectLimit > 0 ? Math.round(Math.min(projectLimit, 1000) * 1_000_000) : 100_000_000;
+  let claimed = await store.beginResearchRound(db, userId, round, settings.monthlyBudgetMicrousd, monthStart, projectLimitMicrousd);
+  if (!claimed) {
+    const sameSlot = (await store.listResearchRounds(db, userId, '2026-01-01')).find((item) => item.dueSlot === dueSlot);
+    if (sameSlot) {
+      // An interrupted search keeps its conservative reservation. One recovery menu is allowed.
+      const stale = sameSlot.status === 'running' && nowDate.getTime() - Date.parse(sameSlot.startedAt) > (sameSlot.settings.maxSeconds + 120) * 1000;
+      if (stale) { sameSlot.notes.push('Onderbroken onderzoek. Mogelijke API-kosten blijven gereserveerd.'); await finishRound(db, userId, sameSlot, 'failed'); }
+      if (!decision.run || existingCycle || (!stale && sameSlot.status === 'running')) return { outcome: 'skipped_duplicate', message: 'Deze onderzoeksronde is al gestart of uitgevoerd.', cycleStart, snapshot };
+      round = newRound(cycleStart, 'menu:' + cycleStart, now, settings, options.trigger, 0);
+      round.limitReason = 'research_already_run';
+    } else {
+      round.reservedCostMicrousd = 0;
+      round.limitReason = 'monthly_cost_limit';
+      round.notes.push('Het maandbudget van je account of de app is bereikt. Deze ronde gebruikt de bestaande receptenbibliotheek.');
+    }
+    claimed = await store.beginResearchRound(db, userId, round, Number.MAX_SAFE_INTEGER, monthStart);
+    if (!claimed) return { outcome: 'skipped_duplicate', message: 'Deze cyclus wordt al verwerkt.', cycleStart, snapshot };
+  }
 
   try {
-    const resolved = await resolveAdapter(env, deps, userId, true);
-    if (resolved instanceof Response) throw new Error('Picnic niet beschikbaar.');
-    const adapter = resolved.adapter;
-    const notes: string[] = [];
-
-    // Delivery: propose the first evening slot; the user approves it later.
+    let baseState = state;
+    let discovered: Recipe[] = [];
+    if (round.reservedCostMicrousd && env.OPENAI_API_KEY) {
+      try {
+        const client = new ResearchClient(env.OPENAI_API_KEY, round, (value) => store.saveResearchRound(db, userId, value), options.fetcher);
+        discovered = await researchRecipes(client, data);
+      } catch { round.notes.push('Online onderzoek niet beschikbaar. De opgeslagen receptenbibliotheek wordt gebruikt.'); }
+    } else if (!canResearch) round.notes.push('Online onderzoek is uitgeschakeld of OPENAI_API_KEY is niet ingesteld.');
+    const adapter = await resolveAdapter(env, deps, userId, picnicMode(env) === 'mock').catch(() => null);
+    const resolved = adapter instanceof Response ? null : adapter;
     let delivery: PlanningCycle['delivery'] = null;
     let deliveryNote: string | undefined;
-    try {
-      const slots = await adapter.getDeliverySlots();
-      const choice = proposeDelivery(slots, nowDate, { eveningStartHour: state.settings.eveningStartHour, cycleStart, cycleLengthDays: state.settings.cycleLengthDays, source: adapter.source });
-      delivery = choice.proposal;
-      deliveryNote = choice.proposal ? `Voorstel: ${formatSlot(choice.proposal)}. ${choice.message} Keur het goed in de app.` : choice.message;
-      if (!choice.proposal && choice.alternatives.length) {
-        delivery = null;
-        deliveryNote = `${choice.message} Alternatieven: ${choice.alternatives.slice(0, 3).map((slot) => formatSlot(slot)).join('; ')}.`;
-      }
-    } catch (error) {
-      await markExpiredOnAuthError(env, userId, error);
-      deliveryNote = 'Bezorgmomenten konden niet worden opgehaald.';
-    }
-
-    // Purchases: completed Picnic orders from the order history; an emptied cart as fallback.
-    const previousCycle = [...state.cycles].filter((cycle) => cycle.startDate < cycleStart).sort((a, b) => b.startDate.localeCompare(a.startDate))[0];
-    const previousShopping = previousCycle?.shoppingPlanId ? await store.getShoppingPlan(db, userId, previousCycle.shoppingPlanId) : null;
-    let baseState = state;
-    if (!resolved.demo || picnicMode(env) === 'mock') {
-      const purchases = adapter.readCompletedPurchases ? await adapter.readCompletedPurchases().catch(async (error) => { await markExpiredOnAuthError(env, userId, error); return null; }) : null;
-      if (purchases) {
-        const recentPlans = (await Promise.all(state.cycles.slice(-4).map((cycle) => cycle.shoppingPlanId ? store.getShoppingPlan(db, userId, cycle.shoppingPlanId) : null))).filter((plan): plan is ShoppingPlan => Boolean(plan));
-        const result = importCompletedPurchases(state, purchases, recentPlans, now);
-        baseState = result.state;
-        if (result.imported) notes.push(`${result.imported} Picnic-bestelling${result.imported === 1 ? '' : 'en'} verwerkt in je voorraad.`);
-      } else {
-        const cart = await adapter.getCart().catch(() => null);
-        baseState = inferPurchases(state, previousCycle, previousShopping, cart, today, now);
+    if (resolved) {
+      try {
+        const slots = await resolved.adapter.getDeliverySlots();
+        const choice = proposeDelivery(slots, nowDate, { eveningStartHour: state.settings.eveningStartHour, cycleStart, cycleLengthDays: state.settings.cycleLengthDays, source: resolved.adapter.source });
+        delivery = choice.proposal;
+        deliveryNote = delivery ? 'Voorstel: ' + formatSlot(delivery) + '. Keur het goed in de app.' : choice.message + (choice.alternatives.length ? ' Alternatieven: ' + choice.alternatives.slice(0, 3).map((item) => formatSlot(item)).join('; ') : '');
+        const purchases = await resolved.adapter.readCompletedPurchases?.();
+        if (purchases?.length && (!resolved.demo || picnicMode(env) === 'mock')) {
+          const recentPlans = (await Promise.all(state.cycles.slice(-4).map((item) => item.shoppingPlanId ? store.getShoppingPlan(db, userId, item.shoppingPlanId) : null))).filter((item): item is ShoppingPlan => Boolean(item));
+          const imported = importCompletedPurchases(state, purchases, recentPlans, now);
+          baseState = imported.state;
+          if (imported.imported) round.notes.push(imported.imported + ' afgeleverde Picnic-bestelling(en) gecontroleerd voor voorraad.');
+        }
+      } catch (error) {
+        await markExpiredOnAuthError(env, userId, error);
+        deliveryNote ??= 'Picnic kon geen bezorgmomenten of aankoopinformatie leveren.';
       }
     }
-
-    // Recipe discovery (optional, max 2, with real sources only).
-    let discovered: Awaited<ReturnType<typeof discoverRecipes>> | null = null;
-    if (state.settings.onlineRecipeSearch) {
-      const recipes = allRecipes(data);
-      discovered = await discoverRecipes(env, {
-        favorites: state.taste.favoriteIngredients.map((id) => getIngredient(id)?.name ?? id),
-        dislikedStyles: state.taste.dislikedStyles,
-        avoidIngredientIds: data.planningPreferences.dislikedIngredientIds,
-        recentNames: state.history.slice(-30).map((entry) => entry.name),
-        existing: recipes,
-      }, now);
-    }
-
-    const created = createCycle(withPlanner(data, baseState), {
-      now: nowDate,
-      cycleStart,
-      trigger: options.trigger,
-      seed: seedFor(userId, cycleStart),
-      usableFrom: delivery?.usableFrom ?? null,
-      discovered: discovered?.recipes,
-      discovery: discovered?.discovery,
-    });
-    let next = created.data;
-    let nextState = plannerState(next);
-    // Staples and spices used from stock slowly count down in the estimate.
-    const usage = created.requirements.filter((requirement) => requirement.staple).map((requirement) => ({ itemId: requirement.ingredientId, amount: requirement.amount }));
-    nextState = { ...nextState, inventory: recordUsage(nextState.inventory, usage, now) };
-
-    // Budget fixer: cheaper dinner swaps priced with the packages already matched.
-    let plan = created.plan;
-    const swapInput = plannerInput(next, nextState, { startDate: plan.startDate, seed: seedFor(userId, cycleStart) + 7, cycleStart, recipes: allRecipes(next) });
-    const requirementsFor = (trial: MealPlan) => cycleRequirements(next, nextState, trial, created.cycle, today).requirements;
-    const optimize = async (items: ShoppingItem[], price: (requirements: IngredientRequirement[]) => Promise<ShoppingItem[]>) => {
-      const candidates = swapCandidates(plan, swapInput, items, requirementsFor);
-      const missing = [...new Map(candidates.flatMap((candidate) => candidate.missing).map((requirement) => [requirement.ingredientId, requirement])).values()];
-      const extra = missing.length ? await price(missing) : [];
-      const swap = bestBudgetSwap(plan, candidates, [...items, ...extra], requirementsFor, getIngredient);
-      if (!swap) return null;
-      const names = new Map(swapInput.recipes.map((recipe) => [recipe.id, recipe.name]));
-      return {
-        requirements: requirementsFor(swap.plan),
-        note: `Budget: ${names.get(swap.fromRecipeId) ?? 'een gerecht'} vervangen door ${names.get(swap.toRecipeId) ?? 'een goedkoper gerecht'}.`,
-        accept: () => { plan = swap.plan; },
-      };
+    const baseData = withPlanner(data, baseState);
+    const cycleOptions = {
+      now: nowDate, cycleStart, trigger: options.trigger, seed: seedFor(userId, cycleStart),
+      usableFrom: delivery?.usableFrom ?? null, discovered,
+      discovery: {
+        searched: round.calls.some((item) => item.webSearchCalls > 0), provider: round.calls.length ? 'openai' : null,
+        found: discovered.length, note: discovered.length ? discovered.length + ' gecontroleerde receptideeën uit online onderzoek.' : 'Opgeslagen receptenbibliotheek gebruikt.',
+      },
     };
-
-    let cartStep: CartStepResult | null = null;
+    const winner = await compareMenus(env, userId, baseData, cycleOptions, resolved, round, () => saveRound(db, userId, round));
+    await saveRound(db, userId, round);
+    if (existingCycle || !decision.run) {
+      // Research cadence is independent of the three-day menu cadence.
+      const customRecipes = [...baseData.customRecipes, ...discovered.filter((recipe) => !baseData.customRecipes.some((item) => item.id === recipe.id))].slice(-160);
+      round.notes.push('Onderzoek bewaard voor de volgende cyclus. Het huidige menu en mandje blijven staan.');
+      await commitData(db, userId, snapshot, { ...baseData, customRecipes }, 'research_library_' + round.id);
+      await finishRound(db, userId, round, 'completed');
+      return { outcome: 'created', message: 'Nieuwe onderzoeksronde opgeslagen voor je volgende menu.', cycleStart, snapshot: await readUserData(db, userId) };
+    }
+    const created = createCycle(baseData, { ...cycleOptions, selected: winner.result });
+    const winnerState = updateCycle(plannerState(created.data), cycleStart, (item) => ({ ...item, researchId: round.id, delivery, deliveryNote, notes: [...item.notes, ...round.notes] }));
+    const saved = await writeUserData(db, userId, withPlanner(created.data, winnerState), snapshot.revision, 'research_winner_' + round.id);
+    round.phase = 'winner_committed';
+    await saveRound(db, userId, round);
     try {
-      cartStep = await buildAndSyncCart({ env, userId, data: withPlanner(next, nextState), cycle: created.cycle, requirements: created.requirements, resolved, previous: previousShopping, sameCycle: false, autoCart: state.settings.autoCart, now, optimize });
+      const result = await writeWinnerCart(env, userId, saved, round, resolved, winner.items);
+      return { outcome: 'created', cycleStart, ...result };
     } catch (error) {
       await markExpiredOnAuthError(env, userId, error);
-      const message = error instanceof PicnicIntegrationError && error.kind === 'auth' ? 'Picnic-login verlopen: log opnieuw in via Instellingen.' : 'Mandje vullen mislukte; het menu is wel gepland.';
-      cartStep = { shopping: null, cart: null, status: 'needs_attention', cartNote: message, signals: [], notes: [] };
+      round.notes.push('Het menu is opgeslagen. Mandjesynchronisatie wordt veilig hervat met het huidige Picnic-mandje.');
+      await saveRound(db, userId, round);
+      return { outcome: 'created', message: round.notes.at(-1)!, cycleStart, snapshot: saved };
     }
-    notes.push(...cartStep.notes);
-    if (plan !== created.plan) {
-      // A budget swap changed the menu: store it and bring the meal history in line.
-      next = { ...next, mealPlans: next.mealPlans.map((item) => item.id === plan.id ? plan : item) };
-      nextState = syncHistory(nextState, next.mealPlans, new Map(allRecipes(next).map((recipe) => [recipe.id, recipe])), getIngredient, nutritionOverrides(next), now);
-    }
-    nextState = withSignals(nextState, cartStep.signals, now, next);
-    nextState = updateCycle(nextState, cycleStart, (cycle) => ({
-      ...cycle,
-      status: cartStep!.status,
-      shoppingPlanId: cartStep!.shopping?.id,
-      budget: cartStep!.budget,
-      cartSyncedAt: cartStep!.cartSyncedAt,
-      cartNote: cartStep!.cartNote,
-      delivery,
-      deliveryNote,
-      notes: [...cycle.notes, ...notes],
-      updatedAt: now,
-    }));
-    const message = `Cyclus ${cycleStart} gepland. ${cartStep.cartNote}`;
-    nextState = addRun(nextState, { at: now, cycleStart, trigger: options.trigger, outcome: 'created', message });
-    next = withPlanner(next, nextState);
-    const saved = await commitData(db, userId, snapshot, next, `planner_${runId}`);
-    await store.finishPlanningRun(db, runId, 'completed', message);
-    return { outcome: 'created', message, cycleStart, snapshot: saved };
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Onbekende fout';
-    await store.finishPlanningRun(db, runId, 'failed', message);
-    return { outcome: 'failed', message: `Plannen mislukte: ${message}`, cycleStart };
+    if (error instanceof DataConflictError) {
+      round.notes.push('Je gegevens zijn tijdens het onderzoek bijgewerkt. De volgende uitvoering gebruikt de nieuwste instellingen.');
+      await finishRound(db, userId, round, 'failed');
+      return { outcome: 'failed', message: round.notes.at(-1)!, cycleStart, snapshot: error.snapshot };
+    }
+    round.notes.push('De onderzoeksronde is onderbroken.');
+    await finishRound(db, userId, round, 'failed');
+    return { outcome: 'failed', message: 'Onderzoek afgebroken. Opgeslagen gegevens zijn beschikbaar.', cycleStart };
   }
 }
+
+export async function runPlanner(env: PlannerEnv, deps: Project73Deps, userId: string, options: RunOptions): Promise<RunResult> {
+  if (!env.DB) return { outcome: 'failed', message: 'Opslag niet beschikbaar.', cycleStart: null };
+  const token = await store.acquireAccountLease(env.DB, userId, 'planner');
+  if (!token) return { outcome: 'skipped_duplicate', message: 'Er loopt al een onderzoeksronde.', cycleStart: null };
+  try { return await runClaimed(env, deps, userId, options); }
+  finally { await store.releaseAccountLease(env.DB, userId, 'planner', token); }
+}
+
+export async function readResearchStatus(env: PlannerEnv, userId: string, now = new Date()) {
+  if (!env.DB) throw new Error('Opslag niet beschikbaar.');
+  const snapshot = await readUserData(env.DB, userId);
+  const state = normalizeFoodPlanner(snapshot.data?.foodPlanner);
+  const settings = state.researchSettings;
+  const rounds = await store.listResearchRounds(env.DB, userId, '2026-01-01');
+  const monthStart = researchMonthStart(now);
+  const monthlyCostMicrousd = rounds.filter((item) => item.startedAt >= monthStart).reduce((sum, item) => sum + item.actualCostMicrousd, 0);
+  const reservations = await store.sumBudgetReservations(env.DB, userId, monthStart);
+  const slot = researchDueSlot(now, state.settings.firstCycleDate, settings);
+  const nextRunDate = nextResearchDate(now, state.settings.firstCycleDate, settings, rounds.some((item) => item.dueSlot === 'research:' + slot) ? slot : null);
+  const scheduled = await readSchedulerHeartbeat(env.DB);
+  const runInProgress = rounds.some((round) => round.status === 'running' && now.getTime() - Date.parse(round.updatedAt) < (round.settings.maxSeconds + 120) * 1000);
+  return { settings, rounds: rounds.slice(0, 16), nextRunDate, runInProgress, monthlyCostMicrousd, reservedCostMicrousd: Math.max(0, reservations - monthlyCostMicrousd), openAIConfigured: Boolean(env.OPENAI_API_KEY), scheduler: { mode: 'worker_cron' as const, verified: Boolean(scheduled && now.getTime() - Date.parse(scheduled) < 48 * 3600000), lastScheduledAt: scheduled ?? undefined } };
+}
+
+export async function savePlannerResearchSettings(env: PlannerEnv, userId: string, settings: ResearchRoundSummary['settings']): Promise<RunResult> {
+  if (!env.DB) return { outcome: 'failed', message: 'Opslag niet beschikbaar.', cycleStart: null };
+  const snapshot = await readUserData(env.DB, userId);
+  const data = plannerData(snapshot.data);
+  if (!data) return { outcome: 'failed', message: 'Geen gesynchroniseerde gegevens gevonden.', cycleStart: null };
+  const state = plannerState(data);
+  const next = withPlanner(data, { ...state, researchSettings: { ...settings, updatedAt: new Date().toISOString() } });
+  const saved = await writeUserData(env.DB, userId, next, snapshot.revision, 'research_settings_' + crypto.randomUUID());
+  return { outcome: 'created', message: 'Onderzoeksinstellingen opgeslagen.', cycleStart: null, snapshot: saved };
+}
+
 
 // ── Re-sync after changes (replaced meal, answered question) ───────────────
 
@@ -488,14 +670,14 @@ export async function updateCycleCart(env: PlannerEnv, deps: Project73Deps, user
   const plan = cycle ? data.mealPlans.find((item) => item.id === cycle.mealPlanId) : null;
   if (!cycle || !plan) return { outcome: 'failed', message: 'Cyclus niet gevonden.', cycleStart: cycleId };
   if (cycle.status === 'ordered' || cycle.status === 'completed') return { outcome: 'skipped_not_due', message: 'Deze cyclus is al besteld.', cycleStart: cycleId, snapshot };
-  const resolved = await resolveAdapter(env, deps, userId, true);
+  const resolved = await resolveAdapter(env, deps, userId, picnicMode(env) === 'mock');
   if (resolved instanceof Response) return { outcome: 'failed', message: 'Picnic niet beschikbaar.', cycleStart: cycleId };
   const isoNow = now.toISOString();
   const today = amsterdamDate(now);
   const previous = cycle.shoppingPlanId ? await store.getShoppingPlan(db, userId, cycle.shoppingPlanId) : null;
   const { requirements } = cycleRequirements(data, state, plan, cycle, today);
   try {
-    const step = await buildAndSyncCart({ env, userId, data, cycle, requirements, resolved, previous, sameCycle: true, autoCart: true, now: isoNow });
+    const step = await buildAndSyncCart({ env, userId, data, cycle, requirements, resolved, previous, sameCycle: true, autoCart: true, now: isoNow, nutritionPassed: canShopForPlan(data, plan) });
     let nextState = withSignals(state, step.signals, isoNow, data);
     nextState = updateCycle(nextState, cycleId, (item) => ({ ...item, status: step.status, shoppingPlanId: step.shopping?.id ?? item.shoppingPlanId, budget: step.budget, cartSyncedAt: step.cartSyncedAt ?? item.cartSyncedAt, cartNote: step.cartNote, updatedAt: isoNow }));
     const saved = await commitData(db, userId, snapshot, withPlanner(data, nextState), `cart_${cycleId}_${isoNow}`);
@@ -548,8 +730,17 @@ export async function approveDelivery(env: PlannerEnv, deps: Project73Deps, user
 
 // ── Scheduled run for all users ────────────────────────────────────────────
 
+const SCHEDULER_SCHEMA = 'CREATE TABLE IF NOT EXISTS project73_research_scheduler (source TEXT PRIMARY KEY, last_seen_at TEXT NOT NULL)';
+
+async function readSchedulerHeartbeat(db: D1Database) {
+  await db.prepare(SCHEDULER_SCHEMA).run();
+  const row = await db.prepare("SELECT last_seen_at FROM project73_research_scheduler WHERE source = 'worker_cron'").first<{ last_seen_at: string }>();
+  return row?.last_seen_at ?? null;
+}
+
 export async function runScheduled(env: PlannerEnv, deps: Project73Deps = {}, now = new Date()) {
   if (!env.DB) return [];
+  await dbPrepareHeartbeat(env.DB, now);
   const users = await store.listUserIds(env.DB, 50);
   const results: Array<{ userId: string; outcome: RunOutcome; message: string }> = [];
   for (const userId of users) {
@@ -561,4 +752,9 @@ export async function runScheduled(env: PlannerEnv, deps: Project73Deps = {}, no
     }
   }
   return results;
+}
+
+async function dbPrepareHeartbeat(db: D1Database, now: Date) {
+  await db.prepare(SCHEDULER_SCHEMA).run();
+  await db.prepare("INSERT INTO project73_research_scheduler (source, last_seen_at) VALUES ('worker_cron', ?) ON CONFLICT(source) DO UPDATE SET last_seen_at = excluded.last_seen_at").bind(now.toISOString()).run();
 }

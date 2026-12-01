@@ -3,7 +3,7 @@ import { currentCycle, plannerState } from '../../src/lib/foodPlanner/cycle';
 import { amsterdamDate } from '../../src/lib/foodPlanner/schedule';
 import { readUserData } from '../dataStore';
 import { json, readBody } from './http';
-import { plannerData, runPlanner, type PlannerEnv } from './plannerRun';
+import { plannerData, readResearchStatus, runPlanner, type PlannerEnv } from './plannerRun';
 import type { Project73Deps } from './routes';
 
 /**
@@ -43,9 +43,13 @@ async function status(env: PlannerEnv, userId: string) {
   if (!data) return { planned: false, message: 'Nog geen gesynchroniseerde gegevens voor de planner.' };
   const state = plannerState(data);
   const cycle = currentCycle(state, amsterdamDate());
-  if (!cycle) return { planned: false, nextCycleDate: state.settings.firstCycleDate };
+  const research = await readResearchStatus(env, userId);
+  const summary = research.rounds[0];
+  const researchStatus = { nextRunDate: research.nextRunDate, lastRound: summary && { startedAt: summary.startedAt, status: summary.status, phase: summary.phase, recipesAccepted: summary.recipesAccepted, selectedRecipeIds: summary.selectedRecipeIds, actualCostMicrousd: summary.actualCostMicrousd, limitReason: summary.limitReason } };
+  if (!cycle) return { planned: false, nextCycleDate: state.settings.firstCycleDate, research: researchStatus };
   return {
     planned: true,
+    research: researchStatus,
     cycleStart: cycle.startDate,
     status: cycle.status,
     cartNote: cycle.cartNote ?? null,

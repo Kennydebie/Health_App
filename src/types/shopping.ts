@@ -114,6 +114,7 @@ export interface CartLine {
 }
 
 export interface CartSnapshot {
+  cartId?: string;
   lines: CartLine[];
   totalCents: number;
   totalCount: number;

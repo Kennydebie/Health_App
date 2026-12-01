@@ -31,5 +31,6 @@ export function mergeFoodPlanner(remoteInput: unknown, localInput: unknown): Foo
     staplesSetupDone: remote.staplesSetupDone || local.staplesSetupDone,
     runs: byKey(remote.runs, local.runs, (item) => `${item.at}|${item.cycleStart}`, (item) => item.at).sort((a, b) => a.at.localeCompare(b.at)),
     importedPurchaseIds: [...new Set([...remote.importedPurchaseIds, ...local.importedPurchaseIds])],
+    researchSettings: local.researchSettings.updatedAt >= remote.researchSettings.updatedAt ? local.researchSettings : remote.researchSettings,
   };
 }

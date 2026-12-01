@@ -74,6 +74,8 @@ export interface CreateCycleOptions {
   /** Recipes found online this run (already validated). */
   discovered?: Recipe[];
   discovery?: PlanningCycle['discovery'];
+  /** One of the independently compared complete menus, using this same account snapshot. */
+  selected?: CyclePlanResult;
 }
 
 export interface CreatedCycle {
@@ -120,20 +122,28 @@ function questionId(cycleStart: string, itemId: string) {
   return `q_${cycleStart.replace(/-/g, '')}_${itemId}`;
 }
 
-export function createCycle(data: AppData, options: CreateCycleOptions): CreatedCycle {
+export function prepareCycleInput(data: AppData, options: CreateCycleOptions) {
   const nowIso = options.now.toISOString();
   const today = amsterdamDate(options.now);
-  let state = plannerState(data);
+  const initial = plannerState(data);
   const recipesList = [...allRecipes(data), ...(options.discovered ?? []).filter((recipe) => !data.customRecipes.some((item) => item.id === recipe.id))];
   const recipeMap = new Map(recipesList.map((recipe) => [recipe.id, recipe]));
   const overrides = nutritionOverrides(data);
   // 1. Bring history up to date with what happened in earlier cycles.
-  state = syncHistory(state, data.mealPlans, recipeMap, getIngredient, overrides, nowIso);
+  const state = syncHistory(initial, data.mealPlans, recipeMap, getIngredient, overrides, nowIso);
   const windowStart = mealWindowStart(state, data.mealPlans, options.cycleStart, options.usableFrom, today);
   const lastFeedback = [...state.feedback].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   const fridgeLeftovers = lastFeedback && daysBetween(lastFeedback.createdAt.slice(0, 10), windowStart) <= 1 ? lastFeedback.leftovers : [];
   // 2–4. Plan, portions and nutrition check.
-  const result = planCycle(plannerInput(data, state, { startDate: windowStart, seed: options.seed, cycleStart: options.cycleStart, recipes: recipesList, fridgeLeftovers }));
+  const input = plannerInput(data, state, { startDate: windowStart, seed: options.seed, cycleStart: options.cycleStart, recipes: recipesList, fridgeLeftovers });
+  return { input, state, recipeMap, overrides, windowStart, today, nowIso };
+}
+
+export function createCycle(data: AppData, options: CreateCycleOptions): CreatedCycle {
+  const prepared = prepareCycleInput(data, options);
+  const { input, recipeMap, overrides, windowStart, today, nowIso } = prepared;
+  let { state } = prepared;
+  const result = options.selected ?? planCycle(input);
   const plan = result.plan;
   // Drinks and household products.
   const drinks = planDrinks(state.inventory, getIngredient, today, state.cycles);
@@ -154,12 +164,15 @@ export function createCycle(data: AppData, options: CreateCycleOptions): Created
     staples: [],
     questionIds: [],
     noveltyShare: result.noveltyShare,
+    uniqueMealShare: result.variety.withinCycleDistinctShare,
+    nutritionWarnings: result.validation.issues.map((issue) => `${issue.date}: ${issue.message}`),
     discovery: options.discovery ?? { searched: false, provider: null, found: 0, note: 'Online receptzoeker niet gebruikt.' },
     notes: [...result.notes],
     delivery: null,
   };
   // 5–6. Inventory check and only the necessary questions.
-  const { requirements, questions, staplesAdded } = cycleRequirements(data, state, plan, cycle, today);
+  const customRecipes = [...data.customRecipes, ...(options.discovered ?? []).filter((recipe) => !data.customRecipes.some((item) => item.id === recipe.id))].slice(-160);
+  const { requirements, questions, staplesAdded } = cycleRequirements({ ...data, customRecipes }, state, plan, cycle, today);
   const householdQuestions = household.flatMap((item) => item.question ? [item.question] : []);
   const openQuestions = state.questions.filter((question) => !question.answer);
   const newQuestions: InventoryQuestion[] = [...questions, ...householdQuestions]
@@ -186,7 +199,6 @@ export function createCycle(data: AppData, options: CreateCycleOptions): Created
     ...data.mealPlans.map((item) => item.status === 'active' ? { ...item, status: 'archived' as const, updatedAt: nowIso } : item),
     plan,
   ].slice(-40);
-  const customRecipes = [...data.customRecipes, ...(options.discovered ?? []).filter((recipe) => !data.customRecipes.some((item) => item.id === recipe.id))].slice(-80);
   let next: AppData = { ...data, mealPlans, customRecipes };
   state = syncHistory(state, next.mealPlans, recipeMap, getIngredient, overrides, nowIso);
   next = withPlanner(next, state);

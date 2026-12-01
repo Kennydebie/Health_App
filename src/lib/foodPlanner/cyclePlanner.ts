@@ -1,11 +1,13 @@
 import type { FoodPlannerSettings, FreezerPortion, MealHistoryEntry, TasteProfile } from '../../types/foodPlanner';
 import type { Allergen, DietTag, MealPlan, MealSlot, PlannedMeal, Recipe } from '../../types/project73';
-import { balanceDay, dayTotals, eligibleRecipes, mealId, seededRandom, SLOT_ORDER, type PlannerContext, type ScoreState } from '../project73/mealPlanner';
+import { dayTotals, eligibleRecipes, mealId, seededRandom, SLOT_ORDER } from '../project73/mealPlanner';
 import { mealNutrition, type IngredientLookup, type NutritionOverrides } from '../project73/recipeMath';
 import { addDays } from '../project73/weightTrend';
 import { isBlocked, preferenceScore } from './preferences';
 import { daysBetween } from './schedule';
-import { isNewRecipe, noveltyBonus, recentNoveltyShare, varietyPenalty } from './variety';
+import { cooldownConflict, cycleVarietyMetrics, isNewRecipe, nearIdenticalDishes, noveltyBonus, recentNoveltyShare, varietyPenalty, type CycleVarietyMetrics } from './variety';
+import { balanceNutritionDay, foodGroups, validatePlanNutrition, type NutritionValidationReport } from './nutritionValidation';
+import { freezerPortionToPlan } from './freezer';
 
 /**
  * Meal Planning Engine for a three-day cycle (one person). Deterministic given its seed:
@@ -21,7 +23,7 @@ export interface CyclePlannerInput {
   recipes: Recipe[];
   lookup: IngredientLookup;
   overrides?: NutritionOverrides;
-  targets: { kcal: number; protein: number };
+  targets: { kcal: number; protein: number; fiber?: number };
   settings: FoodPlannerSettings;
   taste: TasteProfile;
   history: MealHistoryEntry[];
@@ -34,6 +36,8 @@ export interface CyclePlannerInput {
   fridgeLeftovers?: string[];
   /** Cycle id to tag plan ids with. */
   cycleStart: string;
+  /** Explore groceries that can be shared across distinct dishes. */
+  packageReuseWeight?: number;
 }
 
 export interface CyclePlanResult {
@@ -42,6 +46,10 @@ export interface CyclePlanResult {
   noveltyShare: number;
   notes: string[];
   dayChecks: Array<{ date: string; kcal: number; protein: number; kcalOk: boolean; proteinOk: boolean }>;
+  candidateId: string;
+  validation: NutritionValidationReport;
+  variety: CycleVarietyMetrics;
+  comparison?: PlanComparisonReport;
 }
 
 
@@ -69,6 +77,7 @@ function createScorer(input: CyclePlannerInput, recipeMap: Map<string, Recipe>):
       const variety = varietyPenalty(recipe, { history: input.history, date, cooldownDays: input.settings.cooldownDays, recipes: recipeMap, chosen });
       const weight = slot === 'dinner' ? 1 : slot === 'lunch' ? 0.8 : 0.45;
       const nutrition = mealNutrition(recipe, 1, input.lookup, input.overrides).totals;
+      const groups = foodGroups(recipe, 1, input.lookup);
       const proteinDensity = nutrition.kcal > 0 ? (nutrition.protein / nutrition.kcal) * 100 : 0;
       const fresh = isNewRecipe(recipe.id, input.history, date);
       // Waste and budget: reuse what is already bought for another meal this cycle (the rest of the
@@ -79,6 +88,7 @@ function createScorer(input: CyclePlannerInput, recipeMap: Map<string, Recipe>):
       const sharedAny = buyable.filter((id) => inCycle.has(id)).length;
       const extraProducts = buyable.filter((id) => !inCycle.has(id) && !input.pantryIngredientIds.includes(id)).length;
       const pantryHits = recipe.ingredients.filter((item) => input.pantryIngredientIds.includes(item.ingredientId)).length;
+      const reuse = input.packageReuseWeight ?? 0;
       return preferenceScore(recipe, input.taste) * (slot === 'breakfast' ? 0.6 : 1)
         + (fresh ? newBonus * (slot === 'breakfast' ? 0.4 : 1) : 0)
         - variety.total * weight
@@ -86,6 +96,11 @@ function createScorer(input: CyclePlannerInput, recipeMap: Map<string, Recipe>):
         + Math.min(shared, 2) * 0.12
         + (slot === 'dinner' ? 0 : Math.min(sharedAny, 3) * 0.1 - extraProducts * 0.05)
         + Math.min(pantryHits, 2) * 0.05
+        + reuse * (sharedAny * 0.25 - extraProducts * 0.55)
+        + Math.min(groups.fruitGrams / 150, 1) * (slot === 'breakfast' || slot === 'snack' ? 0.5 : 0.1)
+        + Math.min(groups.vegetablesGrams / 250, 1) * 0.35
+        + Math.min(nutrition.fiber / 10, 1) * 0.35
+        + (groups.legumesGrams >= 75 ? 0.2 : 0)
         + (jitter.get(recipe.id) ?? 0) * 0.45;
     },
   };
@@ -96,7 +111,7 @@ interface DinnerPick { recipes: Recipe[]; score: number }
 /** Chooses the cycle's dinners: variety, ≥2 quick dinners, ≤1 adventurous, rice in moderation, optional treat. */
 function chooseDinners(count: number, pool: Recipe[], scorer: Scorer, input: CyclePlannerInput, allowTreat: boolean, fixed: Recipe[]): DinnerPick {
   if (count <= 0) return { recipes: [], score: 0 };
-  const standalone = pool
+  const standalone = pool.filter((recipe) => !recipe.treat || allowTreat)
     .map((recipe) => ({ recipe, score: scorer.score(recipe, 'dinner', fixed, input.startDate) + (recipe.treat && allowTreat ? 0.4 : 0) }))
     .sort((a, b) => b.score - a.score);
   const top = standalone.slice(0, 16);
@@ -106,6 +121,7 @@ function chooseDinners(count: number, pool: Recipe[], scorer: Scorer, input: Cyc
   let relaxedBest: DinnerPick | null = null;
   const evaluate = (combo: Array<{ recipe: Recipe; score: number }>) => {
     const recipes = combo.map((item) => item.recipe);
+    if (recipes.some((recipe, index) => [...fixed, ...recipes.slice(0, index)].some((other) => nearIdenticalDishes(recipe, other)))) return;
     let score = 0;
     const chosen: Recipe[] = [...fixed];
     for (const item of combo) {
@@ -113,13 +129,13 @@ function chooseDinners(count: number, pool: Recipe[], scorer: Scorer, input: Cyc
       const pair = varietyPenalty(item.recipe, { history: [], date: input.startDate, cooldownDays: input.settings.cooldownDays, recipes: new Map(), chosen });
       const inCombo = new Set(chosen.flatMap((other) => other.ingredients.map((entry) => entry.ingredientId)));
       const sharedProducts = item.recipe.ingredients.filter((entry) => inCombo.has(entry.ingredientId) && !input.lookup(entry.ingredientId)?.staple).length;
-      score += item.score - pair.total + Math.min(sharedProducts, 2) * 0.08;
+      score += item.score - pair.total + Math.min(sharedProducts, 4) * (0.08 + (input.packageReuseWeight ?? 0) * 0.45);
       chosen.push(item.recipe);
     }
     const quick = recipes.filter((recipe) => isQuick(recipe, input.settings)).length;
     const adventurous = recipes.filter((recipe) => recipe.complexity === 'adventurous').length + fixed.filter((recipe) => recipe.complexity === 'adventurous').length;
     const rice = recipes.filter((recipe) => recipe.carbBase === 'rijst').length + fixedRice;
-    const treats = recipes.filter((recipe) => recipe.treat).length;
+    const treats = [...recipes, ...fixed].filter((recipe) => recipe.treat).length;
     const valid = quick >= minQuick && adventurous <= input.settings.maxAdventurousDinnersPerCycle && rice <= input.settings.maxRiceMealsPerCycle && treats <= (allowTreat ? 1 : 0);
     const pick = { recipes, score };
     if (valid && (!best || score > best.score)) best = pick;
@@ -150,29 +166,21 @@ function newMeal(date: string, slot: MealSlot, recipeId: string, extra: Partial<
   return { id: mealId(), date, slot, order: SLOT_ORDER[slot], recipeId, servings: 1, locked: false, status: 'planned', updatedAt: new Date().toISOString(), ...extra };
 }
 
-function plannerContext(input: CyclePlannerInput, recipes: Recipe[]): PlannerContext {
-  return {
-    recipes,
-    lookup: input.lookup,
-    preferences: { ...input.preferences, maxPrepMinutes: 60, allowLeftovers: true },
-    targets: { kcal: Math.round(input.targets.kcal * input.taste.portionFactor), protein: input.targets.protein },
-    overrides: input.overrides,
-  };
-}
-
 /** Recipes that fit allergens, restrictions, dislikes and explicit "liever niet meer". */
-export function cycleEligible(input: CyclePlannerInput, slot: MealSlot) {
-  return eligibleRecipes({ recipes: input.recipes, lookup: input.lookup, preferences: { ...input.preferences, maxPrepMinutes: 60, allowLeftovers: true } }, slot).filter((recipe) => !isBlocked(recipe, input.taste));
+export function cycleEligible(input: CyclePlannerInput, slot: MealSlot, date = input.startDate) {
+  const recipes = new Map(input.recipes.map((recipe) => [recipe.id, recipe]));
+  return eligibleRecipes({ recipes: input.recipes, lookup: input.lookup, preferences: { ...input.preferences, maxPrepMinutes: 60, allowLeftovers: true } }, slot).filter((recipe) => !isBlocked(recipe, input.taste)
+    && (slot === 'snack' || !cooldownConflict(recipe, { history: input.history, date, cooldownDays: input.settings.cooldownDays, recipes })));
 }
 
-function treatAllowed(input: CyclePlannerInput) {
+export function treatAllowed(input: CyclePlannerInput, date = input.startDate) {
   if (input.settings.treatMealsPerWeek <= 0) return false;
-  const recentTreat = input.history.some((entry) => entry.outcome !== 'replaced' && entry.outcome !== 'skipped' && daysBetween(entry.eatenOn ?? entry.plannedFor, input.startDate) <= 6 && daysBetween(entry.eatenOn ?? entry.plannedFor, input.startDate) > 0
+  const recentTreat = input.history.some((entry) => entry.outcome !== 'replaced' && entry.outcome !== 'skipped' && Math.abs(daysBetween(entry.eatenOn ?? entry.plannedFor, date)) < 7
     && input.recipes.find((recipe) => recipe.id === entry.recipeId)?.treat);
   return !recentTreat;
 }
 
-export function planCycle(input: CyclePlannerInput): CyclePlanResult {
+function planSingleCycle(input: CyclePlannerInput): CyclePlanResult {
   const recipeMap = new Map(input.recipes.map((recipe) => [recipe.id, recipe]));
   const scorer = createScorer(input, recipeMap);
   const dates = Array.from({ length: input.days }, (_, index) => addDays(input.startDate, index));
@@ -181,16 +189,14 @@ export function planCycle(input: CyclePlannerInput): CyclePlanResult {
   const meals: PlannedMeal[] = [];
 
   // 1. Freezer: plan at most one frozen portion (closest to its date) as a dinner.
-  const plannableFreezer = input.freezer
-    .filter((portion) => portion.status === 'frozen' && portion.portions > 0 && daysBetween(input.startDate, portion.useBy) >= 3 && daysBetween(portion.confirmedAt.slice(0, 10), input.startDate) <= 45 && recipeMap.has(portion.recipeId))
-    .sort((a, b) => a.useBy.localeCompare(b.useBy))[0] ?? null;
+  const plannableFreezer = freezerPortionToPlan(input.freezer.filter((portion) => recipeMap.has(portion.recipeId)), input.startDate);
   const freezerRecipe = plannableFreezer ? recipeMap.get(plannableFreezer.recipeId)! : null;
 
   // 2. Dinners.
   const dinnerPool = cycleEligible(input, 'dinner').filter((recipe) => recipe.id !== freezerRecipe?.id);
   const dinnerCount = input.days - (freezerRecipe ? 1 : 0);
   const fixed = freezerRecipe ? [freezerRecipe] : [];
-  const picked = chooseDinners(dinnerCount, dinnerPool, scorer, input, treatAllowed(input), fixed);
+  const picked = chooseDinners(dinnerCount, dinnerPool, scorer, input, treatAllowed(input) && !freezerRecipe?.treat, fixed);
   let dinners = orderDinners(picked.recipes, dates);
   if (freezerRecipe) {
     const index = Math.min(1, dinners.length);
@@ -221,23 +227,20 @@ export function planCycle(input: CyclePlannerInput): CyclePlanResult {
   });
 
   // 4. Lunches and breakfasts.
-  const lunchPool = cycleEligible(input, 'lunch').filter((recipe) => !dinners.some((dinner) => dinner.id === recipe.id));
-  const breakfastPool = cycleEligible(input, 'breakfast');
+  const lunchPool = cycleEligible(input, 'lunch', dates.at(-1)).filter((recipe) => !dinners.some((dinner) => dinner.id === recipe.id));
+  const breakfastPool = cycleEligible(input, 'breakfast', dates.at(-1));
   const riceCount = () => chosen.filter((recipe) => recipe.carbBase === 'rijst').length;
   const pickBest = (pool: Recipe[], slot: MealSlot, date: string, exclude: Set<string>) => pool
-    .filter((recipe) => !exclude.has(recipe.id) && (recipe.carbBase !== 'rijst' || riceCount() < input.settings.maxRiceMealsPerCycle))
+    .filter((recipe) => !exclude.has(recipe.id) && (recipe.carbBase !== 'rijst' || riceCount() < input.settings.maxRiceMealsPerCycle)
+      && !cooldownConflict(recipe, { history: input.history, date, cooldownDays: input.settings.cooldownDays, recipes: recipeMap }))
     .map((recipe) => ({ recipe, score: scorer.score(recipe, slot, chosen, date) }))
     .sort((a, b) => b.score - a.score)[0]?.recipe ?? null;
   const usedLunches = new Set<string>();
-  let breakfast: Recipe | null = null;
   const usedBreakfasts = new Set<string>();
   dates.forEach((date, index) => {
-    // Breakfast: one simple breakfast for the whole cycle (one set of packages, easy routine);
-    // it changes every cycle through the variety penalty.
-    if (!breakfast || index % 3 === 0) {
-      breakfast = pickBest(breakfastPool, 'breakfast', date, usedBreakfasts);
-      if (breakfast) { usedBreakfasts.add(breakfast.id); chosen.push(breakfast); }
-    }
+    // Breakfast is deliberately chosen per day. Sharing groceries must not produce three omelettes.
+    const breakfast = pickBest(breakfastPool.filter((recipe) => !chosen.some((other) => nearIdenticalDishes(recipe, other))), 'breakfast', date, usedBreakfasts);
+    if (breakfast) { usedBreakfasts.add(breakfast.id); chosen.push(breakfast); }
     if (breakfast) meals.push(newMeal(date, 'breakfast', breakfast.id));
     const leftover = leftoverLunchFor.get(date);
     if (leftover) {
@@ -246,55 +249,46 @@ export function planCycle(input: CyclePlannerInput): CyclePlanResult {
       meals.push(newMeal(date, 'lunch', input.fridgeLeftovers[0], { locked: true, replacementNote: 'Restje uit de koelkast: vandaag opeten.' }));
       notes.push('Je restje uit de koelkast staat op de eerste dag als lunch.');
     } else {
-      const lunch = pickBest(lunchPool, 'lunch', date, usedLunches);
+      const lunch = pickBest(lunchPool.filter((recipe) => !chosen.some((other) => nearIdenticalDishes(recipe, other))), 'lunch', date, usedLunches);
       if (lunch) {
         usedLunches.add(lunch.id);
         chosen.push(lunch);
         meals.push(newMeal(date, 'lunch', lunch.id));
       }
     }
-    meals.push(dinnerMeals[index]);
+    if (dinnerMeals[index]) meals.push(dinnerMeals[index]);
   });
 
   // 5. Portions and snacks per day (calorie and protein targets for the whole day, not just dinner).
-  // A small snack set per cycle (≤3 recipes), preferring snacks that use products already bought.
+  // Fruit and fibre must be available to the balancer even when their ingredients are not already bought.
   const snackPool = cycleEligible(input, 'snack')
     .map((recipe) => ({ recipe, score: scorer.score(recipe, 'snack', chosen, input.startDate) }))
     .sort((a, b) => b.score - a.score)
-    .slice(0, 3)
-    .map((item) => item.recipe.id);
-  const context = { ...plannerContext(input, input.recipes), snackPool };
-  const state: ScoreState = { usedRecipeCounts: new Map(), usedIngredients: new Set(), dayProteins: new Set(), dayIngredients: new Set(), random: seededRandom(input.seed + 11) };
-  for (const recipe of chosen) state.usedRecipeCounts.set(recipe.id, (state.usedRecipeCounts.get(recipe.id) ?? 0) + 1);
+    .map((item) => item.recipe);
+  const targets = input.targets;
+  const snackCounts = new Map<string, number>();
+  const boughtIds = new Set(chosen.flatMap((recipe) => recipe.ingredients.map((item) => item.ingredientId)));
   const balanced: PlannedMeal[] = [];
   for (const date of dates) {
-    state.dayProteins = new Set();
-    state.dayIngredients = new Set();
-    let day = balanceDay(meals.filter((meal) => meal.date === date), date, context, state);
-    const totals = dayTotals(day, recipeMap, input.lookup, input.overrides);
-    if (Math.abs(totals.kcal - context.targets.kcal) > context.targets.kcal * 0.1 || totals.protein < context.targets.protein * 0.9) {
-      // The small snack set could not close the gap: allow any fitting snack on this day.
-      const wider = balanceDay(meals.filter((meal) => meal.date === date), date, { ...context, snackPool: undefined }, state);
-      const widerTotals = dayTotals(wider, recipeMap, input.lookup, input.overrides);
-      if (Math.abs(widerTotals.kcal - context.targets.kcal) < Math.abs(totals.kcal - context.targets.kcal)) day = wider;
-    }
+    const day = balanceNutritionDay({ date, meals: meals.filter((meal) => meal.date === date), recipes: input.recipes, snackRecipes: snackPool, lookup: input.lookup, targets, overrides: input.overrides, snacksPerDay: input.preferences.snacksPerDay, usedSnackCounts: snackCounts, boughtIds, packageReuseWeight: input.packageReuseWeight, portionFactor: input.taste.portionFactor });
+    for (const meal of day.filter((entry) => entry.slot === 'snack')) snackCounts.set(meal.recipeId, (snackCounts.get(meal.recipeId) ?? 0) + 1);
+    for (const meal of day) for (const item of recipeMap.get(meal.recipeId)?.ingredients ?? []) boughtIds.add(item.ingredientId);
     balanced.push(...day);
   }
 
   // 6. Nutrition check per day.
   const dayChecks = dates.map((date) => {
     const totals = dayTotals(balanced.filter((meal) => meal.date === date), recipeMap, input.lookup, input.overrides);
-    const kcalOk = Math.abs(totals.kcal - context.targets.kcal) <= context.targets.kcal * 0.1;
-    const proteinOk = totals.protein >= context.targets.protein * 0.9;
-    if (!kcalOk || !proteinOk) notes.push(`${date}: ${Math.round(totals.kcal)} kcal en ${Math.round(totals.protein)} g eiwit (doel ${context.targets.kcal} kcal, ${context.targets.protein} g).`);
+    const kcalOk = Math.abs(totals.kcal - targets.kcal) <= targets.kcal * 0.05;
+    const proteinOk = totals.protein >= targets.protein * 0.95;
+    if (!kcalOk || !proteinOk) notes.push(`${date}: ${Math.round(totals.kcal)} kcal en ${Math.round(totals.protein)} g eiwit (doel ${targets.kcal} kcal, ${targets.protein} g).`);
     return { date, kcal: Math.round(totals.kcal), protein: Math.round(totals.protein), kcalOk, proteinOk };
   });
 
   const mainRecipes = balanced.filter((meal) => (meal.slot === 'dinner' || meal.slot === 'lunch') && !meal.leftoverOfMealId && !meal.fromFreezerId).map((meal) => meal.recipeId);
   const noveltyShare = mainRecipes.length ? mainRecipes.filter((id) => isNewRecipe(id, input.history, input.startDate)).length / mainRecipes.length : 0;
   const now = new Date().toISOString();
-  return {
-    plan: {
+  const plan: MealPlan = {
       id: `plan_${input.cycleStart.replace(/-/g, '')}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       startDate: input.startDate,
       days: input.days,
@@ -302,15 +296,112 @@ export function planCycle(input: CyclePlannerInput): CyclePlanResult {
       updatedAt: now,
       generator: 'deterministic',
       seed: input.seed,
-      targets: { kcal: context.targets.kcal, protein: context.targets.protein },
+      targets: { kcal: targets.kcal, protein: targets.protein },
       status: 'active',
       meals: balanced.sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order),
-    },
+    };
+  const validation = validatePlanNutrition(plan, recipeMap, input.lookup, targets, input.overrides);
+  const variety = cycleVarietyMetrics(plan, recipeMap, input.history, input.startDate);
+  notes.push(...validation.issues.map((issue) => `${issue.date}: ${issue.message}`));
+  if (variety.differentBreakfasts < Math.min(2, input.days)) notes.push('Niet genoeg verschillende ontbijtgerechten binnen je voorkeuren en afkoelperiode.');
+  return {
+    plan,
     freezerUsed,
     noveltyShare,
     notes,
     dayChecks,
+    candidateId: `candidate_${input.seed}`,
+    validation,
+    variety,
   };
+}
+
+export interface CandidatePriceEvidence {
+  foodDrinkCostCents?: number | null;
+  budgetCents?: number;
+  unavailableCount?: number;
+  wasteCents?: number | null;
+}
+export interface CandidatePlanScore {
+  candidateId: string;
+  total: number;
+  valid: boolean;
+  hardViolations: string[];
+  metrics: { nutrition: number; preference: number; variety: number; convenience: number; budget: number | null; availability: number | null; waste: number | null };
+  foodDrinkCostCents: number | null;
+  reasons: string[];
+}
+export interface PlanComparisonReport {
+  selectedCandidateId: string;
+  candidates: CandidatePlanScore[];
+  selectedReasons: string[];
+  pricedCandidates: number;
+}
+
+/** Multiple complete plans are generated before any winner is selected or sent to Picnic. */
+export function generateCycleCandidates(input: CyclePlannerInput, count = 6): CyclePlanResult[] {
+  const candidates: CyclePlanResult[] = [];
+  const signatures = new Set<string>();
+  for (let index = 0; index < Math.max(1, Math.min(12, count)); index += 1) {
+    const candidate = planSingleCycle({ ...input, seed: input.seed + index * 7919, packageReuseWeight: [0, 0.25, 0.55, 0.8, 1, 0.35][index % 6] });
+    const signature = candidate.plan.meals.map((meal) => `${meal.date}:${meal.slot}:${meal.recipeId}:${meal.servings}`).join('|');
+    if (signatures.has(signature)) continue;
+    signatures.add(signature); candidates.push(candidate);
+  }
+  return candidates;
+}
+
+/** Evidence-aware scoring: unknown prices are not presented as a verified cheap basket. */
+export function scoreCyclePlan(result: CyclePlanResult, input: CyclePlannerInput, prices: CandidatePriceEvidence = {}): CandidatePlanScore {
+  const recipes = new Map(input.recipes.map((recipe) => [recipe.id, recipe]));
+  const mainMeals = result.plan.meals.filter((meal) => meal.slot !== 'snack' && !meal.leftoverOfMealId && !meal.fromFreezerId);
+  const mains = mainMeals.flatMap((meal) => recipes.get(meal.recipeId) ?? []);
+  const dinners = result.plan.meals.filter((meal) => meal.slot === 'dinner').flatMap((meal) => recipes.get(meal.recipeId) ?? []);
+  const quick = dinners.filter((recipe) => isQuick(recipe, input.settings)).length;
+  const requiredQuick = Math.min(input.days, input.settings.minQuickDinnersPerCycle);
+  const hardViolations = [...result.validation.issues.filter((issue) => issue.severity === 'error').map((issue) => `${issue.date}:${issue.code}`)];
+  if (result.variety.nearDuplicatePairs > 0) hardViolations.push('duplicate_dishes');
+  if (result.variety.differentBreakfasts < Math.min(2, input.days)) hardViolations.push('breakfast_variety');
+  if (quick < requiredQuick) hardViolations.push('quick_dinners');
+  if (dinners.filter((recipe) => recipe.complexity === 'adventurous').length > input.settings.maxAdventurousDinnersPerCycle) hardViolations.push('adventurous_limit');
+  for (const meal of mainMeals) {
+    const recipe = recipes.get(meal.recipeId);
+    if (recipe && cooldownConflict(recipe, { history: input.history, date: meal.date, cooldownDays: input.settings.cooldownDays, recipes })) hardViolations.push(`cooldown:${meal.recipeId}`);
+    if (recipe?.treat && !treatAllowed(input, meal.date)) hardViolations.push(`weekly_treat:${meal.recipeId}`);
+  }
+  const treats = result.plan.meals.filter((meal) => recipes.get(meal.recipeId)?.treat);
+  for (let a = 0; a < treats.length; a += 1) for (let b = a + 1; b < treats.length; b += 1) if (Math.abs(daysBetween(treats[a].date, treats[b].date)) < 7) hardViolations.push('weekly_treat_limit');
+  const clamp = (value: number) => Math.max(0, Math.min(100, value));
+  const preference = clamp(50 + (mains.length ? mains.reduce((sum, recipe) => sum + preferenceScore(recipe, input.taste), 0) / mains.length : 0) * 30);
+  const historicalShare = recentNoveltyShare(input.history, input.recentCycleStarts.slice(-4));
+  const discoveryFit = historicalShare == null ? 1 : 1 - Math.abs((historicalShare + result.variety.historicalDiscoveryShare) / 2 - input.settings.noveltyTarget);
+  const variety = clamp(result.variety.withinCycleDistinctShare * 55 + Math.min(1, result.variety.cuisines / 4) * 20 + Math.min(1, result.variety.methods / 3) * 10 + discoveryFit * 15);
+  const convenience = clamp(Math.min(1, quick / Math.max(1, requiredQuick)) * 80 + (dinners.length ? Math.max(0, 1 - dinners.reduce((sum, recipe) => sum + Math.max(0, recipe.totalMinutes - 30), 0) / (dinners.length * 30)) : 0) * 20);
+  const knownCost = prices.foodDrinkCostCents != null && Number.isFinite(prices.foodDrinkCostCents) ? prices.foodDrinkCostCents : null;
+  const limit = prices.budgetCents ?? input.settings.foodBudgetCents;
+  const budget = knownCost == null ? null : clamp(100 - Math.max(0, knownCost - limit) / Math.max(1, limit) * 250 - Math.max(0, knownCost / Math.max(1, limit) - 0.75) * 10);
+  const availability = prices.unavailableCount == null ? null : clamp(100 - prices.unavailableCount * 35);
+  const waste = prices.wasteCents == null ? null : clamp(100 - prices.wasteCents / Math.max(1, knownCost ?? limit) * 200);
+  const metrics = { nutrition: result.validation.score, preference, variety, convenience, budget, availability, waste };
+  const total = metrics.nutrition * 0.31 + preference * 0.17 + variety * 0.22 + convenience * 0.12 + (budget ?? 50) * 0.09 + (availability ?? 50) * 0.06 + (waste ?? 50) * 0.03 - hardViolations.length * 100;
+  const reasons = [`Voedingskwaliteit ${metrics.nutrition}/100; ${result.variety.differentBreakfasts} verschillende ontbijten.`, `${quick} avondmaaltijden binnen ${input.settings.quickDinnerMaxMinutes} minuten totale bereidingstijd.`];
+  reasons.push(knownCost == null ? 'Picnic-prijs en beschikbaarheid zijn nog niet geverifieerd.' : `Eten en drinken: €${(knownCost / 100).toFixed(2)} aan volledige verpakkingen.`);
+  if (hardViolations.length) reasons.push(`${hardViolations.length} aandachtspunten verhinderen volledige goedkeuring.`);
+  return { candidateId: result.candidateId, total: Math.round(total * 100) / 100, valid: !hardViolations.length, hardViolations, metrics, foodDrinkCostCents: knownCost, reasons };
+}
+
+export function selectCycleCandidate(candidates: CyclePlanResult[], input: CyclePlannerInput, prices: Record<string, CandidatePriceEvidence> = {}): { selected: CyclePlanResult; report: PlanComparisonReport } {
+  if (!candidates.length) throw new Error('Geen complete kandidaatplannen beschikbaar.');
+  const scored = candidates.map((candidate) => scoreCyclePlan(candidate, input, prices[candidate.candidateId]));
+  const ranked = [...scored].sort((a, b) => Number(b.valid) - Number(a.valid) || b.total - a.total || a.candidateId.localeCompare(b.candidateId));
+  const winner = ranked[0];
+  const report: PlanComparisonReport = { selectedCandidateId: winner.candidateId, candidates: ranked, selectedReasons: winner.reasons, pricedCandidates: scored.filter((candidate) => candidate.foodDrinkCostCents !== null).length };
+  const selected = candidates.find((candidate) => candidate.candidateId === winner.candidateId)!;
+  return { selected: { ...selected, comparison: report }, report };
+}
+
+export function planCycle(input: CyclePlannerInput): CyclePlanResult {
+  return selectCycleCandidate(generateCycleCandidates(input), input).selected;
 }
 
 /**
@@ -342,15 +433,9 @@ export function replaceCycleMeal(plan: MealPlan, targetMealId: string, input: Cy
     : meal);
   // Leftover lunches of a replaced dinner stop being leftovers of it: they become that recipe's own lunch.
   const detached = plan.meals.map((meal) => meal.leftoverOfMealId === targetMealId ? { ...meal, leftoverOfMealId: undefined, replacementNote: undefined } : meal);
-  const context = plannerContext(input, input.recipes);
-  const state: ScoreState = { usedRecipeCounts: new Map(), usedIngredients: new Set(), dayProteins: new Set(), dayIngredients: new Set(), random: seededRandom(input.seed + 3) };
   const snacks = dayMeals.filter((meal) => meal.slot === 'snack');
-  const balanced = balanceDay(
-    [...dayMeals.filter((meal) => meal.slot !== 'snack'), ...snacks.map((meal) => ({ ...meal, locked: true }))],
-    target.date,
-    { ...context, preferences: { ...context.preferences, snacksPerDay: 0 } },
-    state,
-  ).map((meal) => meal.slot === 'snack' ? { ...meal, locked: snacks.find((snack) => snack.id === meal.id)?.locked ?? false } : meal);
+  const balanced = balanceNutritionDay({ date: target.date, meals: [...dayMeals.filter((meal) => meal.slot !== 'snack'), ...snacks.map((meal) => ({ ...meal, locked: true }))], recipes: input.recipes, snackRecipes: [], lookup: input.lookup, targets: { ...input.targets, kcal: plan.targets.kcal }, overrides: input.overrides, snacksPerDay: 0 })
+    .map((meal) => meal.slot === 'snack' ? { ...meal, locked: snacks.find((snack) => snack.id === meal.id)?.locked ?? false } : meal);
   return {
     plan: { ...plan, updatedAt: now, meals: [...detached.filter((meal) => meal.date !== target.date), ...balanced].sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order) },
     recipeId: best.id,

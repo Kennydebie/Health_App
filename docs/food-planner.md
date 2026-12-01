@@ -8,11 +8,11 @@ approval flow in *Boodschappen*).
 ## Cycle and schedule
 
 - Cycles start on **1 December 2026** and then every 3 days (Europe/Amsterdam): 1, 4, 7 Dec, …
-- A cycle is planned on its start date. The Worker cron (`23 4-21 * * *`, UTC, every hour)
-  calls `runScheduled`, which plans the current cycle for every user whose cycle is due.
-- **No double planning:** every run first claims `run_key = cycle:<start>` in
-  `project73_planning_runs` (unique per user). A second run for the same cycle (cron, a
-  manual "Plan nu" or the app-open fallback) finds the claim and stops.
+- The Worker checks hourly when the host runs Cron Triggers. Online research defaults to
+  08:00 in Amsterdam every three calendar days and can be set to every two days.
+- **No double planning:** an account lease prevents concurrent planners, and each scheduled
+  research slot or manual research date can be claimed once. A saved winner can resume the same
+  cart operation after interruption.
 - **No backfill:** if a start date was missed, only the current cycle is planned, never the
   missed ones (`decideRun` in `src/lib/foodPlanner/schedule.ts`).
 - **App-open fallback:** if the cron did not run (e.g. the host does not support Cron
@@ -30,19 +30,19 @@ approval flow in *Boodschappen*).
 2. Book completed Picnic orders into the stock (`delivery.getDeliverySummaries` /
    `delivery.getDelivery`, read-only). Each order is imported once; a product is linked to an
    ingredient by its product id from the app's own shopping lists, or only when exactly one
-   ingredient accepts its name. Without an order history (older adapters) the app falls back
-   to "cart emptied after the delivery window = bought".
-3. Optional recipe discovery (max 2 per cycle, see below).
-4. `createCycle` (pure, `src/lib/foodPlanner/cycle.ts`): 3 days of breakfast, lunch, dinner
-   and snacks at the kcal/protein targets; at least 2 quick dinners and 1 more complex one;
+   ingredient accepts its name. An empty cart is not purchase evidence.
+3. Optional multi-stage OpenAI research, followed by deterministic recipe validation.
+4. Generate candidate menus with 3 days of breakfast, lunch, dinner and snacks at the
+   active kcal/protein targets, including at least 2 different breakfasts and 2 quick dinners.
+   The daily checks use 250 g vegetables and 200 g fruit as adult targets.
+   [Voedingscentrum on vegetables and fruit](https://www.voedingscentrum.nl/encyclopedie/groente.aspx)
+   The planner aims for
    one free treat meal per week; about 50 % new vs familiar dishes; 14-day cool-down;
    leftovers and freezer portions; drinks (Cola Zero + 2 rotating); household products only
    when they are probably running out; stock questions for uncertain items.
-5. Product matching (balanced first, cheaper packages when over budget). Still over budget:
-   at most **two cheaper dinner swaps** (`src/lib/foodPlanner/budgetSwap.ts`). Swaps are
-   priced only with matched packages (missing ingredients get a real product search first),
-   must keep that day within 10 % of the kcal target and ≥ 90 % of protein, and each swap is
-   re-priced before it is kept. Any remaining overrun is shown with its amount.
+5. Compare complete menus and check the best candidates against current Picnic package prices
+   and availability. Try cheaper available packages if needed. Save the best eligible menu
+   before cart work. Incomplete, over-budget or unverified baskets require attention.
 6. Cart sync with `applyCartPlan` (target-based diff). Only units the app itself added are
    ever removed; products the user added by hand stay untouched. If the user removes an
    app-added product, it is not re-added for that cycle and the removal is learned from.
@@ -59,16 +59,25 @@ approval flow in *Boodschappen*).
 | `POST /api/planner/run` | `{ trigger: 'manual' \| 'app_open' }` | Plans the current cycle if due (idempotent). |
 | `POST /api/planner/cart` | `{ cycleId }` | Re-syncs the cart after menu changes or answers. |
 | `POST /api/planner/delivery` | `{ cycleId, slotId }` | Selects the approved slot at Picnic. |
+| `GET /api/planner/research/status` | | Shows the configured limits, next run, actual research events and observed scheduler status. |
+| `POST /api/planner/research/run` | `{ force }` | Runs due research or starts a manual round. |
+| `POST /api/planner/research/settings` | Research settings | Saves the account's models, cadence and limits. |
 
-All three require a signed-in, same-site request and are rate-limited. They return
+Writes require a signed-in, same-site request and are rate-limited. They return
 `{ outcome, message, cycleStart, snapshot }`; the client adopts the snapshot.
 The Worker never calls `startCheckout`, `initiatePayment` or `confirmOrder` from the planner
 (covered by a test that fails if it does).
 
 ## Recipe discovery
 
-When an AI key is configured, the Worker asks the model (OpenAI `web_search` or Anthropic
-`web_search` server tool) for at most 2 new dinner recipes. Validation
+The Worker uses the existing server-side `OPENAI_API_KEY` for several OpenAI Responses API
+web searches, followed by structured recipe adaptation. Food Planner shows the actual
+models, sources, token use, menu comparisons and estimated costs. Limits apply per run and
+month. The project-wide monthly ceiling defaults to USD 100 and can be set with
+`FOOD_RESEARCH_PROJECT_MONTHLY_LIMIT_USD`.
+[OpenAI web search](https://developers.openai.com/api/docs/guides/tools-web-search)
+
+Validation
 (`src/lib/foodPlanner/discovery.ts`) only accepts a recipe when:
 
 - its `sourceUrl` is one of the URLs the search tool actually returned in that request,
@@ -80,7 +89,8 @@ Everything else is dropped and logged on the cycle. Without a key, the curated r
 
 ## Database
 
-`drizzle/0003_food_planner_runs.sql` adds `project73_planning_runs` (run log + idempotency).
+`drizzle/0004_research_agent.sql` adds research rounds, account leases, cart ownership
+and scheduler evidence. The existing user data and Picnic connection are retained.
 All other planner state (cycles, inventory, questions, freezer, history, taste, signals,
 imported order ids) lives in the existing user-data payload (schema v15) and merges with the
 existing conflict handling. Data saved by the earlier, parallel Codex planner under the same

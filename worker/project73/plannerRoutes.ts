@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isSameSite, json, rateLimited, readBody } from './http';
-import { approveDelivery, runPlanner, updateCycleCart, type PlannerEnv, type RunResult } from './plannerRun';
+import { approveDelivery, readResearchStatus, runPlanner, savePlannerResearchSettings, updateCycleCart, type PlannerEnv, type RunResult } from './plannerRun';
+import { researchSettingsSchema } from '../../src/lib/foodPlanner/researchSettings';
 import type { Project73Deps } from './routes';
 
 const runSchema = z.object({ trigger: z.enum(['manual', 'app_open']) });
@@ -23,10 +24,24 @@ export async function handlePlanner(request: Request, env: PlannerEnv, userId: s
   const path = new URL(request.url).pathname;
   if (!path.startsWith('/api/planner')) return null;
   if (!userId) return json({ code: 'auth_required' }, 401);
+  if (path === '/api/planner/research/status' && request.method === 'GET') {
+    try { return json(await readResearchStatus(env, userId)); }
+    catch { return json({ code: 'persistence_unavailable', message: 'Onderzoeksstatus is niet beschikbaar.' }, 503); }
+  }
   if (request.method !== 'POST') return json({ code: 'not_found' }, 404);
   if (!isSameSite(request)) return json({ code: 'forbidden' }, 403);
   if (rateLimited(`${userId}:planner`, 30, 60 * 60_000)) return json({ code: 'rate_limited', message: 'Even wachten.' }, 429);
   try {
+    if (path === '/api/planner/research/run') {
+      const body = await readBody(request, z.object({ force: z.boolean().optional() }).strict());
+      if (!body.ok) return body.response;
+      return view(await runPlanner(env, deps, userId, { trigger: 'manual', forceResearch: body.value.force ?? true }));
+    }
+    if (path === '/api/planner/research/settings') {
+      const body = await readBody(request, z.object({ settings: researchSettingsSchema }).strict());
+      if (!body.ok) return body.response;
+      return view(await savePlannerResearchSettings(env, userId, body.value.settings));
+    }
     if (path === '/api/planner/run') {
       const body = await readBody(request, runSchema);
       if (!body.ok) return body.response;

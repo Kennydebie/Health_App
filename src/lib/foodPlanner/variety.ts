@@ -1,5 +1,5 @@
 import type { MealHistoryEntry } from '../../types/foodPlanner';
-import type { Recipe } from '../../types/project73';
+import type { MealPlan, Recipe } from '../../types/project73';
 import { addDays } from '../project73/weightTrend';
 import { daysBetween } from './schedule';
 
@@ -8,9 +8,42 @@ import { daysBetween } from './schedule';
  * already chosen for the cycle. Higher = more repetitive (a penalty). Deterministic.
  */
 
-/** Dishes count as near-identical when protein, carb base and cuisine match. */
+/** A repeat is a whole preparation, not merely chicken or salmon appearing again. */
 export function dishSignature(recipe: Pick<Recipe, 'id' | 'mainProtein' | 'carbBase' | 'cuisine'>) {
-  return `${recipe.mainProtein ?? '-'}|${recipe.carbBase ?? '-'}|${recipe.cuisine ?? '-'}`;
+  return `${proteinFamily(recipe.mainProtein)}|${carbFamily(recipe.carbBase)}|${recipe.cuisine ?? '-'}`;
+}
+
+const proteinFamily = (id?: string) => id === 'kippendij' ? 'kipfilet' : id ?? '-';
+const carbFamily = (id?: string | null) => ['krieltjes', 'aardappelen'].includes(id ?? '') ? 'aardappel' : ['rijst', 'zilvervliesrijst'].includes(id ?? '') ? 'rijst' : id ?? '-';
+const overlap = (a: string[], b: string[]) => {
+  const left = new Set(a); const right = new Set(b);
+  const union = new Set([...left, ...right]);
+  return union.size ? [...left].filter((value) => right.has(value)).length / union.size : 0;
+};
+
+export function nearIdenticalDishes(a: Recipe, b: Recipe) {
+  if (a.id === b.id) return true;
+  const familyA = a.tags.find((tag) => tag.startsWith('family:'));
+  if (familyA && b.tags.includes(familyA)) return true;
+  const meaningful = (recipe: Recipe) => recipe.ingredients.filter((item) => !item.optional && item.amount >= 10 && !['olijfolie', 'knoflook', 'ui', 'citroen', 'limoen'].includes(item.ingredientId)).map((item) => item.ingredientId);
+  // Renaming a chicken/rice/bimi bowl or changing its portions is not a discovery.
+  if (overlap(meaningful(a), meaningful(b)) >= 0.8) return true;
+  if (dishSignature(a) !== dishSignature(b) || !a.mainProtein || !a.carbBase) return false;
+  const flavorsA = a.flavors ?? []; const flavorsB = b.flavors ?? [];
+  return a.method === b.method && overlap(meaningful(a), meaningful(b)) >= 0.6 && overlap(flavorsA, flavorsB) >= 0.5;
+}
+
+/** Explicitly choosing a recipe again is an intentional exception, never an inferred dislike. */
+export function cooldownConflict(recipe: Recipe, input: Pick<VarietyInput, 'history' | 'date' | 'cooldownDays' | 'recipes'>): MealHistoryEntry | null {
+  const requestedAgain = input.history.some((entry) => entry.recipeId === recipe.id && entry.chosenAgain);
+  if (requestedAgain) return null;
+  return input.history.find((entry) => {
+    if (!COUNTED.includes(entry.outcome)) return false;
+    const gap = Math.abs(daysBetween(entry.eatenOn ?? entry.plannedFor, input.date));
+    if (gap >= input.cooldownDays) return false;
+    const previous = input.recipes.get(entry.recipeId);
+    return previous ? nearIdenticalDishes(recipe, previous) : recipe.id === entry.recipeId;
+  }) ?? null;
 }
 
 /** Protein + carb combination, regardless of cuisine ("kip met rijst"). */
@@ -58,7 +91,7 @@ export function varietyPenalty(recipe: Recipe, input: VarietyInput): VarietyBrea
   const signature = dishSignature(recipe);
   const nearIdentical = recent.filter((entry) => entry.recipeId !== recipe.id && daysBetween(entry.eatenOn ?? entry.plannedFor, input.date) < input.cooldownDays && (() => {
     const other = input.recipes.get(entry.recipeId);
-    return other ? dishSignature(other) === signature : false;
+    return other ? dishSignature(other) === signature && nearIdenticalDishes(recipe, other) : false;
   })());
   if (nearIdentical.length) { total += 1.2; reasons.push('lijkt op een recent gerecht'); }
   // 3. The same protein + carb combination within the last week.
@@ -103,4 +136,39 @@ export function recentNoveltyShare(history: MealHistoryEntry[], lastCycleStarts:
 export function noveltyBonus(target: number, recentShare: number | null) {
   const share = recentShare ?? target;
   return Math.max(-0.4, Math.min(1.2, 0.35 + (target - share) * 2.2));
+}
+
+export interface CycleVarietyMetrics {
+  uniqueDishes: number;
+  mainMealCount: number;
+  withinCycleDistinctShare: number;
+  historicalDiscoveryShare: number;
+  intentionalMealprepCount: number;
+  differentBreakfasts: number;
+  differentDinners: number;
+  cuisines: number;
+  methods: number;
+  nearDuplicatePairs: number;
+}
+
+/** Two separate metrics prevent three identical omelettes being labelled "100% varied". */
+export function cycleVarietyMetrics(plan: MealPlan, recipes: Map<string, Recipe>, history: MealHistoryEntry[], before = plan.startDate): CycleVarietyMetrics {
+  const mains = plan.meals.filter((meal) => meal.slot !== 'snack' && meal.status !== 'skipped' && meal.status !== 'replaced');
+  const intentional = mains.filter((meal) => meal.leftoverOfMealId || meal.fromFreezerId);
+  const fresh = mains.filter((meal) => !meal.leftoverOfMealId && !meal.fromFreezerId);
+  const selected = fresh.flatMap((meal) => recipes.get(meal.recipeId) ?? []);
+  let nearDuplicatePairs = 0;
+  for (let a = 0; a < selected.length; a += 1) for (let b = a + 1; b < selected.length; b += 1) if (nearIdenticalDishes(selected[a], selected[b])) nearDuplicatePairs += 1;
+  const unique = new Set(fresh.map((meal) => meal.recipeId)).size;
+  return {
+    uniqueDishes: unique, mainMealCount: mains.length,
+    withinCycleDistinctShare: fresh.length ? Math.max(0, (unique - nearDuplicatePairs * 0.5) / fresh.length) : 0,
+    historicalDiscoveryShare: fresh.length ? fresh.filter((meal) => isNewRecipe(meal.recipeId, history, before)).length / fresh.length : 0,
+    intentionalMealprepCount: intentional.length,
+    differentBreakfasts: new Set(mains.filter((meal) => meal.slot === 'breakfast').map((meal) => meal.recipeId)).size,
+    differentDinners: new Set(mains.filter((meal) => meal.slot === 'dinner').map((meal) => meal.recipeId)).size,
+    cuisines: new Set(selected.flatMap((recipe) => recipe.cuisine ?? [])).size,
+    methods: new Set(selected.map((recipe) => recipe.method)).size,
+    nearDuplicatePairs,
+  };
 }

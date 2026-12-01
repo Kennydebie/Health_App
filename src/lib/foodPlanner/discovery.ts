@@ -9,7 +9,7 @@ import type { IngredientLookup } from '../project73/recipeMath';
  * always computed by the app, never by the model. Anything that fails validation is dropped.
  */
 
-export const MAX_DISCOVERED_PER_CYCLE = 2;
+export const MAX_DISCOVERED_PER_CYCLE = 18;
 
 const CUISINES = ['nederlands', 'italiaans', 'mediterraan', 'grieks', 'mexicaans', 'midden_oosters', 'spaans', 'frans', 'noord_afrikaans', 'indiaas', 'koreaans', 'japans', 'thais', 'vietnamees', 'amerikaans', 'scandinavisch', 'georgisch', 'peruaans', 'internationaal'] as const;
 const FLAVORS = ['fris', 'romig', 'pittig', 'kruidig', 'rokerig', 'zoetzuur', 'umami', 'citrus', 'kruiden', 'mild', 'hartig', 'aards'] as const;
@@ -17,6 +17,8 @@ const METHODS = ['no_cook', 'oven', 'airfryer', 'pan', 'microwave', 'stovetop', 
 
 export const discoveredRecipeSchema = z.object({
   name: z.string().min(3).max(80),
+  slot: z.enum(['breakfast', 'lunch', 'dinner', 'snack']).optional(),
+  batchFriendly: z.boolean().optional(),
   sourceUrl: z.string().url().max(500),
   sourceName: z.string().min(2).max(80),
   totalMinutes: z.number().int().min(5).max(120),
@@ -30,7 +32,7 @@ export const discoveredRecipeSchema = z.object({
   steps: z.array(z.string().min(3).max(240)).min(2).max(8),
 });
 
-export const discoveryOutputSchema = z.object({ recipes: z.array(discoveredRecipeSchema).max(4) });
+export const discoveryOutputSchema = z.object({ recipes: z.array(discoveredRecipeSchema).max(18) });
 export type DiscoveredRecipeInput = z.infer<typeof discoveredRecipeSchema>;
 
 /** JSON schema for strict structured output (mirrors the Zod schema). */
@@ -44,9 +46,11 @@ export const DISCOVERY_JSON_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['name', 'sourceUrl', 'sourceName', 'totalMinutes', 'prepMinutes', 'method', 'cuisine', 'flavors', 'mainProtein', 'carbBase', 'ingredients', 'steps'],
+        required: ['name', 'slot', 'batchFriendly', 'sourceUrl', 'sourceName', 'totalMinutes', 'prepMinutes', 'method', 'cuisine', 'flavors', 'mainProtein', 'carbBase', 'ingredients', 'steps'],
         properties: {
           name: { type: 'string' },
+          slot: { type: 'string', enum: ['breakfast', 'lunch', 'dinner', 'snack'] },
+          batchFriendly: { type: 'boolean' },
           sourceUrl: { type: 'string' },
           sourceName: { type: 'string' },
           totalMinutes: { type: 'integer' },
@@ -90,7 +94,7 @@ export interface DiscoveryValidation {
  * this request; a recipe whose source is not among them is rejected (no invented sources).
  */
 export function validateDiscoveredRecipes(raw: unknown, searchedUrls: string[], lookup: IngredientLookup, existing: Pick<Recipe, 'id' | 'name' | 'sourceUrl'>[], now: string): DiscoveryValidation {
-  const outer = z.object({ recipes: z.array(z.unknown()).max(6) }).safeParse(raw);
+  const outer = z.object({ recipes: z.array(z.unknown()).max(18) }).safeParse(raw);
   if (!outer.success) return { recipes: [], rejected: [{ name: '-', reason: 'Ongeldige structuur.' }] };
   const allowed = new Set(searchedUrls.map(normalizeUrl).filter((value): value is string => Boolean(value)));
   const known = new Set(existing.map((recipe) => recipe.sourceUrl ? normalizeUrl(recipe.sourceUrl) : null).filter(Boolean));
@@ -111,24 +115,29 @@ export function validateDiscoveredRecipes(raw: unknown, searchedUrls: string[], 
     if (known.has(url) || names.has(input.name.toLowerCase())) { rejected.push({ name: input.name, reason: 'Recept bestaat al.' }); continue; }
     const unknown = input.ingredients.filter((item) => !lookup(item.ingredientId)).map((item) => item.ingredientId);
     if (unknown.length) { rejected.push({ name: input.name, reason: `Onbekende ingrediënten: ${unknown.join(', ')}.` }); continue; }
+    const ingredientIds = new Set(input.ingredients.map((item) => item.ingredientId));
+    if (ingredientIds.size !== input.ingredients.length) { rejected.push({ name: input.name, reason: 'Ingrediënten worden dubbel genoemd.' }); continue; }
     if (!lookup(input.mainProtein)) { rejected.push({ name: input.name, reason: 'Onbekende hoofdeiwitbron.' }); continue; }
     if (input.prepMinutes > input.totalMinutes) { rejected.push({ name: input.name, reason: 'Bereidingstijd klopt niet.' }); continue; }
     const ingredients = input.ingredients.map((item) => {
       const ingredient = lookup(item.ingredientId)!;
       // Pieces (eggs, tortillas, ...) are converted from grams with the catalogue's piece weight.
-      const amount = ingredient.unit === 'piece' ? Math.max(0.5, Math.round((item.gramsPerServing / (ingredient.gramsPerPiece ?? 50)) * 2) / 2) : Math.round(item.gramsPerServing);
+      const amount = ingredient.unit === 'piece' ? Math.max(0.5, Math.round((item.gramsPerServing / (ingredient.gramsPerPiece ?? 50)) * 2) / 2) : Math.round(item.gramsPerServing * 10) / 10;
       return { ingredientId: item.ingredientId, amount };
     });
+    if (ingredients.some((item) => item.amount <= 0)) { rejected.push({ name: input.name, reason: 'Te kleine ingrediënthoeveelheid.' }); continue; }
+    let sourceHash = 2166136261;
+    for (const char of url) sourceHash = Math.imul(sourceHash ^ char.charCodeAt(0), 16777619);
     recipes.push({
-      id: `web_${slug(input.name)}_${url.length.toString(36)}${recipes.length}`,
+      id: `web_${slug(input.name)}_${(sourceHash >>> 0).toString(36)}`,
       name: input.name,
-      slots: ['dinner'],
+      slots: [input.slot ?? 'dinner'],
       prepMinutes: input.prepMinutes,
       totalMinutes: input.totalMinutes,
       method: input.method,
       ingredients,
       steps: input.steps,
-      batchFriendly: false,
+      batchFriendly: input.batchFriendly ?? false,
       tags: ['online'],
       source: 'web',
       createdAt: now,

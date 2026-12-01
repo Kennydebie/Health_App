@@ -8,12 +8,16 @@ import { readUserData, writeUserData } from '../dataStore';
 import { resetRateLimits } from './http';
 import type { PicnicAdapter } from './picnicAdapter';
 import { createMockAdapter, deliverMockCart, resetMockState, seedMockCart } from './picnicMock';
-import { approveDelivery, runPlanner, runScheduled, updateCycleCart, type PlannerEnv } from './plannerRun';
+import { approveDelivery, readResearchStatus, runPlanner, runScheduled, updateCycleCart, type PlannerEnv } from './plannerRun';
 import { resetSchemaCache } from './store';
 import { createSqliteD1 } from './testing/sqliteD1';
 
 const USER = 'planner-user';
 
+function cartFixture(data: AppData) {
+  // Exercise the happy path with a basket the illustrative demo catalogue can supply.
+  return { ...data, foodPlanner: { ...data.foodPlanner, settings: { ...data.foodPlanner.settings, foodBudgetCents: 12000 } } };
+}
 function freshData(): AppData {
   return migrateAppData(createInitialData() as never);
 }
@@ -50,8 +54,46 @@ afterEach(() => {
 });
 
 describe('planning run (server pipeline)', () => {
+  it('records multi-step research and compares priced menus without touching an over-budget cart', async () => {
+    const { env } = await setup((data) => ({ ...data, foodPlanner: { ...data.foodPlanner, settings: { ...data.foodPlanner.settings, foodBudgetCents: 500 } } }));
+    env.OPENAI_API_KEY = 'test-key';
+    seedMockCart(USER, 'demo_005', 1);
+    const before = await cartOf();
+    const source = 'https://example.test/recipes/apple-oats';
+    const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+      const request = JSON.parse(String(init?.body));
+      const isSearch = Boolean(request.tools);
+      expect(request.store).toBe(false);
+      if (isSearch) expect(request.max_tool_calls).toBeGreaterThan(0);
+      return Response.json({ id: 'response_' + fetcher.mock.calls.length, status: 'completed',
+        usage: { input_tokens: 1100, output_tokens: 220, input_tokens_details: { cached_tokens: 100 }, output_tokens_details: { reasoning_tokens: 30 } },
+        output: [...(isSearch ? [{ type: 'web_search_call', action: { sources: [{ url: source, title: 'Receptbron' }] } }] : []), { type: 'message', content: [{ type: 'output_text', text: isSearch ? 'Havermout met banaan.' : JSON.stringify({ recipes: [{
+          name: 'Gebakken bananenpap', slot: 'breakfast', batchFriendly: false, sourceUrl: source, sourceName: 'Receptbron', totalMinutes: 20, prepMinutes: 5, method: 'oven', cuisine: 'scandinavisch', flavors: ['mild'], mainProtein: 'halfvolle_melk', carbBase: 'havermout', ingredients: [{ ingredientId: 'halfvolle_melk', gramsPerServing: 200 }, { ingredientId: 'havermout', gramsPerServing: 55 }, { ingredientId: 'banaan', gramsPerServing: 120 }], steps: ['Meng de ingrediënten.', 'Bak tot de pap stevig is.'],
+        }] }) }] }] });
+    });
+    const early = at('2026-12-01T06:00:00Z');
+    expect((await runPlanner(env, {}, USER, { trigger: 'scheduled', now: early, fetcher })).outcome).toBe('skipped_not_due');
+    expect(fetcher).not.toHaveBeenCalled();
+    const due = at('2026-12-01T07:00:00Z');
+    const result = await runPlanner(env, {}, USER, { trigger: 'scheduled', now: due, fetcher });
+    expect(result.outcome).toBe('created');
+    const status = await readResearchStatus(env, USER, due);
+    const [round] = status.rounds;
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(round.sources.map((item) => item.url)).toEqual([source]);
+    expect(round.recipesAccepted).toBe(1);
+    expect(round.calls.reduce((sum, call) => sum + call.webSearchCalls, 0)).toBe(2);
+    expect(round.actualCostMicrousd).toBeGreaterThan(0);
+    expect(round.candidates.filter((candidate) => candidate.priceSource === 'demo').length).toBeGreaterThanOrEqual(2);
+    expect(round.status).toBe('blocked');
+    expect(round.selectedCandidateId).toBeTruthy();
+    expect(await cartOf()).toEqual(before);
+    expect((await runPlanner(env, {}, USER, { trigger: 'scheduled', now: due, fetcher })).outcome).toBe('skipped_duplicate');
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
   it('plans the first cycle on 1 December, fills the cart without touching own items and never orders', async () => {
-    const { env } = await setup();
+    const { env } = await setup(cartFixture);
     // A product the user added themselves (demo_000 = kipfilet 300 g) must survive untouched.
     seedMockCart(USER, 'demo_005', 1);
     const now = at('2026-12-01T06:00:00Z');
@@ -74,7 +116,7 @@ describe('planning run (server pipeline)', () => {
     expect(cart.lines.find((line) => line.productId === 'demo_005')?.count).toBe(1);
     // Budget split: household is separate from food + drinks.
     expect(cycle.budget?.foodAndDrinksCents).toBe((cycle.budget?.foodCents ?? 0) + (cycle.budget?.drinksCents ?? 0));
-    expect(cycle.budget?.budgetCents).toBe(6000);
+    expect(cycle.budget?.budgetCents).toBe(12000);
     // The meal plan starts after the delivery.
     const plan = data.mealPlans.find((item) => item.id === cycle.mealPlanId)!;
     expect(plan.startDate >= cycle.delivery!.usableFrom).toBe(true);
@@ -82,7 +124,7 @@ describe('planning run (server pipeline)', () => {
   });
 
   it('does not plan or fill the cart twice for the same cycle', async () => {
-    const { env } = await setup();
+    const { env } = await setup(cartFixture);
     const now = at('2026-12-01T06:00:00Z');
     await runPlanner(env, {}, USER, { trigger: 'scheduled', now });
     const first = await cartOf();
@@ -112,7 +154,7 @@ describe('planning run (server pipeline)', () => {
   });
 
   it('books completed Picnic orders from the order history into the stock, once', async () => {
-    const { env } = await setup();
+    const { env } = await setup(cartFixture);
     seedMockCart(USER, 'demo_005', 1);
     await runPlanner(env, {}, USER, { trigger: 'scheduled', now: at('2026-12-01T06:00:00Z') });
     const firstPlan = plannerState(await stored(env)).cycles[0];
@@ -125,14 +167,14 @@ describe('planning run (server pipeline)', () => {
     expect(state.cycles.find((cycle) => cycle.id === firstPlan.id)?.purchasesRecorded).toBe(true);
     const bought = state.inventory.filter((item) => item.lastEvidence === 'purchase' && item.purchasedAt === '2026-12-02T18:30:00Z');
     expect(bought.length).toBeGreaterThan(5);
-    expect(state.cycles.at(-1)?.notes.join(' ')).toContain('Picnic-bestelling verwerkt');
+    expect(state.cycles.at(-1)?.notes.join(' ')).toContain('Picnic-bestelling(en) gecontroleerd');
     // The same order is never booked twice.
     await runPlanner(env, {}, USER, { trigger: 'scheduled', now: at('2026-12-07T06:00:00Z') });
     expect(plannerState(await stored(env)).importedPurchaseIds).toEqual(['demo_order_1']);
   });
 
   it('respects products the user removed from the cart on a re-sync', async () => {
-    const { env } = await setup();
+    const { env } = await setup(cartFixture);
     await runPlanner(env, {}, USER, { trigger: 'scheduled', now: at('2026-12-01T06:00:00Z') });
     const before = await cartOf();
     const removed = before.lines[0];

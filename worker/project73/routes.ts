@@ -198,10 +198,10 @@ async function checkoutSettings(request: Request, env: Project73Env, userId: str
 const SEARCH_TTL_MS = 6 * 3_600_000;
 const DETAILS_TTL_MS = 24 * 3_600_000;
 
-async function cachedSearch(env: Project73Env, userId: string, adapter: PicnicAdapter, query: string) {
+async function cachedSearch(env: Project73Env, userId: string, adapter: PicnicAdapter, query: string, maxAgeMs = SEARCH_TTL_MS) {
   if (!env.DB || adapter.source === 'demo') return adapter.search(query);
   const key = `u:${await sha256Hex(userId)}:search:${query.toLowerCase()}`;
-  const cached = await store.readCache<ProductCandidate[]>(env.DB, key, SEARCH_TTL_MS);
+  const cached = await store.readCache<ProductCandidate[]>(env.DB, key, maxAgeMs);
   if (cached) return cached.value;
   const results = await adapter.search(query);
   await store.writeCache(env.DB, key, results);
@@ -218,7 +218,7 @@ async function cachedDetails(env: Project73Env, userId: string, adapter: PicnicA
   return details;
 }
 
-export async function itemForRequirement(env: Project73Env, userId: string, adapter: PicnicAdapter, requirement: IngredientRequirement, options: { mode: 'balanced' | 'cheapest'; staplesAtHome: boolean; allergens: Allergen[] }): Promise<ShoppingItem> {
+export async function itemForRequirement(env: Project73Env, userId: string, adapter: PicnicAdapter, requirement: IngredientRequirement, options: { mode: 'balanced' | 'cheapest'; staplesAtHome: boolean; allergens: Allergen[]; searchMaxAgeMs?: number }): Promise<ShoppingItem> {
   const ingredient = getIngredient(requirement.ingredientId);
   const fallback: ShoppingItem = { ingredientId: requirement.ingredientId, name: requirement.name, unit: requirement.unit, neededAmount: requirement.amount, pantryAmount: requirement.pantryAmount, netAmount: requirement.netAmount, status: 'no_match', lines: [], alternatives: [], purchasedAmount: 0, surplusAmount: 0, costCents: 0, consumedCostCents: 0, wasteRisk: 'none', manual: false, nutritionVerified: false, meals: requirement.meals, note: 'Onbekend ingrediënt.' };
   if (!ingredient) return fallback;
@@ -228,7 +228,7 @@ export async function itemForRequirement(env: Project73Env, userId: string, adap
   let item: ShoppingItem | null = null;
   try {
     for (const term of ingredient.searchTerms.slice(0, 2)) {
-      const results = await cachedSearch(env, userId, adapter, term);
+      const results = await cachedSearch(env, userId, adapter, term, options.searchMaxAgeMs);
       const known = new Set(candidates.map((candidate) => candidate.productId));
       candidates = [...candidates, ...results.filter((result) => !known.has(result.productId))];
       item = buildShoppingItem({ ...base, candidates });
@@ -244,16 +244,16 @@ export async function itemForRequirement(env: Project73Env, userId: string, adap
   for (let attempt = 0; attempt < 3 && item.status === 'matched'; attempt += 1) {
     const productId = item.lines[0].product.productId;
     const details: ProductDetails | null = await cachedDetails(env, userId, adapter, productId).catch(() => null);
-    const conflicts = conflictingAllergens(details, options.allergens);
-    if (!conflicts.length) {
+    const conflicts = conflictingAllergens(details && { allergensContains: [...details.allergensContains, ...details.allergensMayContain] }, options.allergens);
+    if (!conflicts.length && (details || !options.allergens.length)) {
       const verified = details?.source === 'picnic' ? details.nutritionPer100 : null;
       return { ...item, nutritionVerified: Boolean(verified), nutritionPer100: verified, note: details ? item.note : 'Etiket kon niet worden gecontroleerd.' };
     }
     rejected.add(productId);
     item = buildShoppingItem({ ...base, candidates: candidates.filter((candidate) => !rejected.has(candidate.productId)) });
-    item = { ...item, note: `Product met ${conflicts.join(', ')} overgeslagen.` };
+    item = { ...item, note: conflicts.length ? `Product met ${conflicts.join(', ')} overgeslagen.` : 'Het etiket kon niet op allergenen worden gecontroleerd.' };
   }
-  return item;
+  return item.status === 'matched' ? { ...fallback, note: 'Geen passend product met gecontroleerde allergenen gevonden.' } : item;
 }
 
 async function prepareShopping(request: Request, env: Project73Env, deps: Project73Deps, userId: string) {
@@ -344,7 +344,8 @@ async function cartPreview(request: Request, env: Project73Env, deps: Project73D
   if (context instanceof Response) return context;
   try {
     const cart = await context.adapter.getCart();
-    const diff = computeCartDiff(cart.lines, desiredCartLines(context.plan), context.plan.cartApplied, { countExistingItems: body.value.countExistingItems });
+    const ownership = await currentCartOwnership(env.DB!, userId, context.adapter, cart);
+    const diff = computeCartDiff(cart.lines, desiredCartLines(context.plan), ownership.counts, { countExistingItems: ownership.conservative || body.value.countExistingItems });
     const idempotencyKey = await syncIdempotencyKey(context.plan.id, context.plan.version, diff);
     return json({ cart, diff, idempotencyKey, planVersion: context.plan.version, source: context.adapter.source });
   } catch (error) {
@@ -394,17 +395,33 @@ export interface CartApplyResult {
  * The caller must have claimed `operationId` with store.claimSyncOperation.
  */
 export async function applyCartPlan(db: D1Database, userId: string, plan: ShoppingPlan, adapter: PicnicAdapter, options: { countExistingItems: boolean; operationId: string }): Promise<CartApplyResult> {
+  const lease = await store.acquireAccountLease(db, userId, 'cart', 3 * 60_000);
+  if (!lease) {
+    await store.finishSyncOperation(db, options.operationId, 'failed', { code: 'sync_in_progress' });
+    throw new PicnicIntegrationError('checkout_issue', 'Je mandje wordt al bijgewerkt. Probeer het zo opnieuw.');
+  }
   const applied: CartApplyResult['applied'] = [];
   try {
     // Always recompute from a fresh cart read: target-based, so a repeat never doubles quantities.
     const cart = await adapter.getCart();
-    const diff = computeCartDiff(cart.lines, desiredCartLines(plan), plan.cartApplied, { countExistingItems: options.countExistingItems });
+    const snapshot = countCartLines(cart);
+    const ownership = await currentCartOwnership(db, userId, adapter, cart);
+    const diff = computeCartDiff(cart.lines, desiredCartLines(plan), ownership.counts, { countExistingItems: ownership.conservative || options.countExistingItems });
+    await store.saveCartOwnership(db, userId, { counts: ownership.counts, observedCounts: snapshot, cartId: ownership.cartId, uncertain: true });
     let failure: string | null = null;
     for (const operation of diff.operations) {
       try {
+        if (!await store.renewAccountLease(db, userId, 'cart', lease, 3 * 60_000)) throw new PicnicIntegrationError('checkout_issue', 'De synchronisatie is onderbroken. Controleer het mandje voordat je opnieuw probeert.');
+        const latest = countCartLines(await adapter.getCart());
+        // A person may edit the cart while this run is working. Preserve that adjustment.
+        if ((latest[operation.productId] ?? 0) !== (snapshot[operation.productId] ?? 0)) {
+          failure = 'Je mandje veranderde tijdens het bijwerken. Je wijziging is behouden; vernieuw de lijst.';
+          break;
+        }
         if (operation.action === 'add') await adapter.addToCart(operation.productId, operation.count);
         else await adapter.removeFromCart(operation.productId, operation.count);
         applied.push({ productId: operation.productId, action: operation.action, count: operation.count });
+        snapshot[operation.productId] = operation.toCount;
       } catch (error) {
         failure = error instanceof PicnicIntegrationError ? error.message : 'Onbekende fout';
         if (error instanceof PicnicIntegrationError && error.kind === 'auth') throw error;
@@ -423,6 +440,7 @@ export async function applyCartPlan(db: D1Database, userId: string, plan: Shoppi
     }
     const now = new Date().toISOString();
     const updated: ShoppingPlan = { ...plan, cartApplied, cartSyncedAt: now, updatedAt: now };
+    await store.saveCartOwnership(db, userId, { counts: cartApplied, observedCounts: countCartLines(after), cartId: `${adapter.source}:${after.cartId ?? 'unknown'}`, uncertain: Boolean(failure || mismatches.length || before.cartId !== after.cartId) });
     await store.saveShoppingPlan(db, userId, updated);
     const result: CartApplyResult = { status: failure || mismatches.length ? 'partial' : 'synced', applied, mismatches, failure, cart: after, plan: updated, source: adapter.source };
     await store.finishSyncOperation(db, options.operationId, failure ? 'failed' : 'completed', result);
@@ -430,7 +448,27 @@ export async function applyCartPlan(db: D1Database, userId: string, plan: Shoppi
   } catch (error) {
     await store.finishSyncOperation(db, options.operationId, 'failed', { applied, error: error instanceof Error ? error.message : 'unknown' });
     throw error;
+  } finally {
+    await store.releaseAccountLease(db, userId, 'cart', lease);
   }
+}
+
+function countCartLines(cart: CartSnapshot) {
+  const result: Record<string, number> = {};
+  for (const line of cart.lines) result[line.productId] = (result[line.productId] ?? 0) + line.count;
+  return result;
+}
+
+async function currentCartOwnership(db: D1Database, userId: string, adapter: PicnicAdapter, cart: CartSnapshot) {
+  const saved = await store.readCartOwnership(db, userId);
+  const cartId = `${adapter.source}:${cart.cartId ?? 'unknown'}`;
+  if (!saved) return { counts: {}, cartId, conservative: false };
+  if (saved.uncertain || saved.cartId !== cartId) return { counts: {}, cartId, conservative: true };
+  const snapshot = countCartLines(cart);
+  const proven = Object.entries(saved.counts).filter(([id]) => (snapshot[id] ?? 0) === (saved.observedCounts[id] ?? 0));
+  // Unknown ownership after an interrupted request or a manual change must count existing units
+  // towards the target even when an older request asked to add on top. Never duplicate a retry.
+  return { counts: Object.fromEntries(proven), cartId, conservative: proven.length !== Object.keys(saved.counts).length };
 }
 
 async function readCart(env: Project73Env, deps: Project73Deps, userId: string, demo: boolean) {

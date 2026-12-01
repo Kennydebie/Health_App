@@ -4,6 +4,7 @@
  * merges and backs up like the rest of the data. Picnic credentials, carts and orders stay server-only.
  */
 import type { Cuisine, FlavorProfile, CookingMethod, MealSlot, NutritionTotals } from './project73';
+import type { ResearchSettings } from './research';
 
 export type InventoryLocation = 'koelkast' | 'vriezer' | 'kast' | 'kruiden' | 'dranken' | 'huishouden';
 export type InventoryStatus = 'present' | 'probably_present' | 'probably_out' | 'out' | 'unknown';
@@ -80,6 +81,7 @@ export interface MealHistoryEntry {
   cuisine: Cuisine | null;
   method: CookingMethod;
   flavors: FlavorProfile[];
+  servings?: number;
   nutrition: Pick<NutritionTotals, 'kcal' | 'protein'>;
   totalMinutes: number;
   source: { kind: 'builtin' | 'custom' | 'ai' | 'web'; url?: string; name?: string };
@@ -229,6 +231,9 @@ export interface PlanningCycle {
   discovery: { searched: boolean; provider: string | null; found: number; note: string };
   notes: string[];
   feedbackId?: string;
+  researchId?: string;
+  uniqueMealShare?: number;
+  nutritionWarnings?: string[];
 }
 
 export interface PlanningRunLog {
@@ -255,4 +260,5 @@ export interface FoodPlannerState {
   runs: PlanningRunLog[];
   /** Picnic order ids already booked into the inventory (import is idempotent). */
   importedPurchaseIds: string[];
+  researchSettings: ResearchSettings;
 }

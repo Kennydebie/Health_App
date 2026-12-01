@@ -16,7 +16,8 @@ function outcomeFor(meal: PlannedMeal): MealOutcome {
 }
 
 export function historyEntryFor(meal: PlannedMeal, recipe: Recipe, cycleStart: string | null, history: MealHistoryEntry[], lookup: IngredientLookup, overrides: NutritionOverrides, now: string): MealHistoryEntry {
-  const nutrition = mealNutrition(recipe, meal.servings, lookup, overrides).totals;
+  const servings = meal.servings * (meal.status === 'eaten' ? meal.eatenFactor ?? 1 : 1);
+  const nutrition = mealNutrition(recipe, servings, lookup, overrides).totals;
   const mainIngredients = [recipe.mainProtein, recipe.carbBase, ...recipe.ingredients.map((item) => item.ingredientId)]
     .filter((id): id is string => Boolean(id) && !lookup(id!)?.staple)
     .filter((id, index, list) => list.indexOf(id) === index)
@@ -34,6 +35,7 @@ export function historyEntryFor(meal: PlannedMeal, recipe: Recipe, cycleStart: s
     cuisine: recipe.cuisine ?? null,
     method: recipe.method,
     flavors: recipe.flavors ?? [],
+    servings,
     nutrition: { kcal: Math.round(nutrition.kcal), protein: Math.round(nutrition.protein) },
     totalMinutes: recipe.totalMinutes,
     source: { kind: recipe.source, url: recipe.sourceUrl, name: recipe.sourceName },
@@ -76,8 +78,11 @@ export function syncHistory(state: FoodPlannerState, mealPlans: MealPlan[], reci
         history = [...history.filter((item) => item.id !== existing.id), closed, entry];
         byMeal.set(meal.id, entry);
         changed = true;
-      } else if (existing.outcome !== outcome || existing.eatenOn !== eatenOn || existing.plannedFor !== meal.date) {
-        history = history.map((item) => item.id === existing.id ? { ...item, outcome, eatenOn, plannedFor: meal.date, updatedAt: now } : item);
+      } else {
+        const servings = meal.servings * (meal.status === 'eaten' ? meal.eatenFactor ?? 1 : 1);
+        if (existing.outcome === outcome && existing.eatenOn === eatenOn && existing.plannedFor === meal.date && existing.servings === servings) continue;
+        const nutrition = mealNutrition(recipe, servings, lookup, overrides).totals;
+        history = history.map((item) => item.id === existing.id ? { ...item, outcome, eatenOn, plannedFor: meal.date, servings, nutrition: { kcal: Math.round(nutrition.kcal), protein: Math.round(nutrition.protein) }, updatedAt: now } : item);
         changed = true;
       }
     }

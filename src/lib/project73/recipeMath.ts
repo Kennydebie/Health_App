@@ -78,7 +78,9 @@ export interface MealNutrition {
 }
 
 export function mealNutrition(recipe: Recipe, servings: number, lookup: IngredientLookup, overrides: NutritionOverrides = {}): MealNutrition {
-  const scaled = scaleRecipe(recipe, servings, lookup);
+  // Optional garnish is not bought or eaten unless the user explicitly adds it. Keep the
+  // calorie calculation aligned with the grocery requirements instead of assuming it was used.
+  const scaled = scaleRecipe(recipe, servings, lookup).filter((item) => !item.optional);
   const detailed = scaled.map((item) => {
     const verifiedPer100 = overrides[item.ingredient.id];
     const per100 = verifiedPer100 ?? item.ingredient.per100;

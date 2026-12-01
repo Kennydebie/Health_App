@@ -124,6 +124,7 @@ export function createLiveAdapter(options: LiveOptions): PicnicAdapter {
     async getCart() {
       const cart = await withReadRetry(() => client.cart.getCart());
       return {
+        cartId: cart.id,
         lines: cart.items.map((item) => ({
           productId: item.productId,
           name: item.name,

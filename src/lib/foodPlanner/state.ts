@@ -1,4 +1,5 @@
 import type { CycleFeedback, FoodPlannerSettings, FoodPlannerState, FreezerPortion, InventoryEvidence, InventoryItem, MealHistoryEntry, PlanningCycle, TasteProfile } from '../../types/foodPlanner';
+import { DEFAULT_RESEARCH_SETTINGS, normalizeResearchSettings } from './researchSettings';
 
 export const FOOD_PLANNER_DATA_VERSION = 14;
 
@@ -52,6 +53,7 @@ export function createFoodPlannerState(now = new Date().toISOString()): FoodPlan
     staplesSetupDone: false,
     runs: [],
     importedPurchaseIds: [],
+    researchSettings: { ...DEFAULT_RESEARCH_SETTINGS },
   };
 }
 
@@ -122,6 +124,7 @@ export function normalizeFoodPlanner(value: unknown): FoodPlannerState {
   return {
     version: 1,
     settings: { ...pick(defaults.settings, input.settings), timeZone: 'Europe/Amsterdam' },
+    researchSettings: normalizeResearchSettings(input.researchSettings),
     taste: pick(defaults.taste, input.taste),
     cycles: validCycles(input.cycles),
     history: validHistory(input.history),

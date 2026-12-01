@@ -2,6 +2,7 @@ import type { CartDiff, CartSnapshot, DeliverySlotView, IngredientRequirement, S
 import type { Allergen } from '../../types/project73';
 import type { AssistantReply } from './assistantIntents';
 import type { AppData } from '../../types/models';
+import type { ResearchRoundSummary, ResearchSettings } from '../../types/research';
 
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status: number, public payload: Record<string, unknown> = {}) {
@@ -96,7 +97,21 @@ export interface PlannerResult {
   snapshot: { data: AppData | null; revision: number; updatedAt: string | null } | null;
 }
 
+export interface ResearchStatus {
+  rounds: ResearchRoundSummary[];
+  settings: ResearchSettings;
+  nextRunDate: string | null;
+  monthlyCostMicrousd: number;
+  reservedCostMicrousd: number;
+  openAIConfigured: boolean;
+  scheduler: { mode: 'worker_cron'; verified: boolean; lastScheduledAt?: string };
+  runInProgress: boolean;
+}
+
 export const api = {
+  researchStatus: () => request<ResearchStatus>('GET', '/api/planner/research/status'),
+  researchRun: (force = false) => request<PlannerResult>('POST', '/api/planner/research/run', force ? { force: true } : {}),
+  researchSettings: (settings: ResearchSettings) => request<PlannerResult>('POST', '/api/planner/research/settings', { settings }),
   plannerRun: (trigger: 'manual' | 'app_open') => request<PlannerResult>('POST', '/api/planner/run', { trigger }),
   plannerCart: (cycleId: string) => request<PlannerResult>('POST', '/api/planner/cart', { cycleId }),
   plannerDelivery: (cycleId: string, slotId: string) => request<PlannerResult>('POST', '/api/planner/delivery', { cycleId, slotId }),

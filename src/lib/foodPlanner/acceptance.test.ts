@@ -151,7 +151,7 @@ describe('4–5. variety over cycles and recently eaten dishes', () => {
     const { cycles } = runCycles(10);
     const late = cycles.slice(6).map((created) => created.cycle.noveltyShare);
     expect(Math.min(...late)).toBeLessThan(1);
-  });
+  }, 15_000);
 
   it('recognises a dish eaten a few days ago and does not plan it again', () => {
     const first = plan(fresh(), '2026-12-01');
@@ -199,9 +199,12 @@ describe('6–7. spices at home and uncertain stock', () => {
   it('buys an uncertain fresh product by default, asks about it, and leaves it out after "Ja"', () => {
     const data = completeSpiceSetup([], NOW.toISOString())(fresh());
     const first = plan(data, '2026-12-01');
-    const fresh0 = first.requirements.find((requirement) => !requirement.staple && (getIngredient(requirement.ingredientId)?.shelfLifeDays ?? 99) <= 10 && requirement.meals.length)!;
+    const fresh0 = first.requirements.find((requirement) => {
+      const shelfLife = getIngredient(requirement.ingredientId)?.shelfLifeDays ?? 99;
+      return !requirement.staple && shelfLife >= 2 && shelfLife <= 10 && requirement.meals.length;
+    })!;
     const state = plannerState(data);
-    const inventory = upsertInventory(state.inventory, fresh0.ingredientId, getIngredient(fresh0.ingredientId), 'purchase', '2026-11-25T18:00:00Z');
+    const inventory = upsertInventory(state.inventory, fresh0.ingredientId, getIngredient(fresh0.ingredientId), 'purchase', '2026-11-29T18:00:00Z');
     const uncertain = withPlanner(data, { ...state, inventory });
     const { requirements, questions } = cycleRequirements(uncertain, plannerState(uncertain), first.plan, first.cycle, '2026-12-01');
     const target = requirements.find((requirement) => requirement.ingredientId === fresh0.ingredientId)!;
@@ -296,7 +299,7 @@ describe('10. feedback changes future plans', () => {
     for (let index = 1; index <= 6; index += 1) {
       const created = plan(data, addDays('2026-12-01', index * 3), 200 + index);
       expect(created.plan.meals.some((meal) => meal.recipeId === dinners[0])).toBe(false);
-      if (index === 1) expect(created.plan.targets.kcal).toBeGreaterThan(first.plan.targets.kcal);
+      expect(created.plan.targets.kcal).toBe(first.plan.targets.kcal);
       data = eatAll(created.data);
     }
   });

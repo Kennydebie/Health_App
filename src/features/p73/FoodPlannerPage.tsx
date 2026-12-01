@@ -22,6 +22,7 @@ import { INVENTORY_STATUS_LABELS, type CycleFeedback, type InventoryLocation, ty
 import type { Cuisine } from '../../types/project73';
 import type { DeliverySlotView } from '../../types/shopping';
 import { Notice, SignInLink, Spinner, Stat } from './ui';
+import { ResearchPanel } from './ResearchPanel';
 
 const TABS = [
   { id: 'overview', label: 'Overzicht' },
@@ -187,7 +188,7 @@ function MenuCard({ cycle, controller, planner }: { cycle: PlanningCycle; contro
   return (
     <article className="p73-card">
       <div className="p73-card-head">
-        <div><p className="p73-kicker">Menu</p><h2>{shortDate(plan.startDate)} t/m {shortDate(dates.at(-1) ?? plan.startDate)}</h2><p>{nlNumber(plan.targets.kcal)} kcal en {plan.targets.protein} g eiwit per dag. Nieuw deze cyclus: {Math.round(cycle.noveltyShare * 100)}%.</p></div>
+        <div><p className="p73-kicker">Menu</p><h2>{shortDate(plan.startDate)} t/m {shortDate(dates.at(-1) ?? plan.startDate)}</h2><p>{nlNumber(plan.targets.kcal)} kcal en {plan.targets.protein} g eiwit per dag. {new Set(plan.meals.map((meal) => meal.recipeId)).size} verschillende gerechten, waarvan {new Set(plan.meals.filter((meal) => meal.slot === 'breakfast').map((meal) => meal.recipeId)).size} ontbijtgerechten.</p></div>
         <ChefHat size={20} color="var(--muted)" />
       </div>
       {replaced ? <div style={{ marginBottom: 12 }}><Notice tone="info" title="Menu gewijzigd">Werk het mandje bij zodat de boodschappen kloppen. <button type="button" className="p73-btn ghost small" disabled={planner.busy != null} onClick={() => void planner.updateCart(cycle.id)}>{planner.busy === 'cart' ? <Spinner /> : <RefreshCw size={14} />}Werk mandje bij</button></Notice></div> : null}
@@ -273,6 +274,7 @@ function Overview({ controller, planner, shopping }: { controller: AppController
   const status = cycle ? STATUS_LABELS[cycle.status] : null;
   return (
     <div className="p73-grid">
+      <div className="p73-span-12"><ResearchPanel planner={planner} /></div>
       <div className="p73-span-7 p73-stack" style={{ gap: 18 }}>
         {cycle ? <article className="p73-card">
           <div className="p73-card-head">
@@ -287,7 +289,7 @@ function Overview({ controller, planner, shopping }: { controller: AppController
           {cycle.notes.length ? <ul className="muted small" style={{ margin: '10px 0 0', paddingLeft: 18 }}>{cycle.notes.map((note) => <li key={note}>{note}</li>)}</ul> : null}
           <p className="muted small" style={{ margin: '6px 0 0' }}>{cycle.discovery.note}</p>
         </article> : <article className="p73-card">
-          <div className="empty-p73"><ChefHat size={30} /><h3>Nog geen cyclus gepland</h3><p>{decision.run ? 'De cyclus van vandaag kan nu gepland worden.' : `De volgende cyclus begint op ${shortDate(state.settings.firstCycleDate > today ? state.settings.firstCycleDate : nextCycleStart(today, state.settings))}. De app plant hem automatisch.`}</p>
+          <div className="empty-p73"><ChefHat size={30} /><h3>Nog geen cyclus gepland</h3><p>{decision.run ? 'De cyclus van vandaag kan nu gepland worden.' : `De volgende cyclus begint op ${shortDate(state.settings.firstCycleDate > today ? state.settings.firstCycleDate : nextCycleStart(today, state.settings))}.`}</p>
             <button type="button" className="p73-btn primary" disabled={planner.busy != null || !decision.run} onClick={() => void planner.runNow()}>{planner.busy === 'run' ? <Spinner /> : <ChefHat size={16} />}Plan nu</button></div>
         </article>}
         {cycle ? <MenuCard cycle={cycle} controller={controller} planner={planner} /> : null}
@@ -434,12 +436,12 @@ function TasteTab({ controller }: { controller: AppController }) {
   );
 }
 
-function SettingsTab({ controller }: { controller: AppController }) {
+function SettingsTab({ controller, planner }: { controller: AppController; planner: FoodPlannerController }) {
   const settings = plannerState(controller.data).settings;
   const set = (patch: Parameters<typeof updatePlannerSettings>[0]) => controller.apply(updatePlannerSettings(patch));
   const number = (value: string, fallback: number) => Number.isFinite(Number(value)) && value !== '' ? Number(value) : fallback;
   return (
-    <article className="p73-card">
+    <div className="p73-stack" style={{ gap: 18 }}><article className="p73-card">
       <div className="p73-fields">
         <label className="p73-field">Budget eten + drinken per cyclus (€)<input inputMode="decimal" defaultValue={settings.foodBudgetCents / 100} onBlur={(event) => set({ foodBudgetCents: Math.round(Math.max(10, number(event.target.value.replace(',', '.'), 60)) * 100) })} /></label>
         <label className="p73-field">Eerste cyclus<input type="date" defaultValue={settings.firstCycleDate} onBlur={(event) => event.target.value && set({ firstCycleDate: event.target.value })} /></label>
@@ -451,12 +453,12 @@ function SettingsTab({ controller }: { controller: AppController }) {
         <label className="p73-field">Doelgewicht (kg)<input inputMode="decimal" defaultValue={settings.goalWeightKg} onBlur={(event) => set({ goalWeightKg: number(event.target.value.replace(',', '.'), 75) })} /></label>
       </div>
       <div style={{ marginTop: 14 }}>
-        <label className="switch"><span>Automatisch plannen<p>Elke {settings.cycleLengthDays} dagen, ook als de app dicht is. Gemiste cycli worden niet ingehaald.</p></span><input type="checkbox" checked={settings.autoPlan} onChange={(event) => set({ autoPlan: event.target.checked })} /></label>
+        <label className="switch"><span>Automatisch plannen<p>{planner.researchStatus?.scheduler.verified ? 'Uitvoering wanneer de app gesloten is, is door de server bevestigd.' : 'Uitvoering wanneer de app gesloten is, is nog niet door de server bevestigd.'} Gemiste cycli worden niet ingehaald.</p></span><input type="checkbox" checked={settings.autoPlan} onChange={(event) => set({ autoPlan: event.target.checked })} /></label>
         <label className="switch"><span>Mandje automatisch vullen<p>Zonder akkoord op het menu. Bestellen en betalen nooit zonder jou.</p></span><input type="checkbox" checked={settings.autoCart} onChange={(event) => set({ autoCart: event.target.checked })} /></label>
         <label className="switch"><span>Online nieuwe recepten zoeken<p>Alleen met een ingestelde AI-provider; recepten krijgen altijd hun echte bron.</p></span><input type="checkbox" checked={settings.onlineRecipeSearch} onChange={(event) => set({ onlineRecipeSearch: event.target.checked })} /></label>
       </div>
       <p className="muted small" style={{ margin: '12px 0 0' }}>Tijdzone: Europe/Amsterdam. Huishoudproducten tellen niet mee voor het budget.</p>
-    </article>
+    </article><ResearchPanel planner={planner} settingsOnly /></div>
   );
 }
 
@@ -466,7 +468,7 @@ export function FoodPlannerPage({ controller, planner, shopping, tab, setTab }: 
   return (
     <section className="page p73">
       <header className="p73-title">
-        <div><p className="p73-kicker">Elke 3 dagen · eten, drinken en huishouden</p><h1>Food Planner</h1></div>
+        <div><p className="p73-kicker">Maaltijden, onderzoek en boodschappen</p><h1>Food Planner</h1></div>
       </header>
       <div className="subnav" role="tablist" aria-label="Food Planner">{TABS.map((item) => <button key={item.id} type="button" role="tab" aria-selected={active === item.id} className={active === item.id ? 'active' : ''} onClick={() => setTab(item.id)}>{item.label}</button>)}</div>
       {signedOut ? <Notice tone="warn" title="Niet ingelogd">Log in om automatisch te plannen, je voorraad te bewaren en je Picnic-mandje te laten vullen.<br /><SignInLink /></Notice> : null}
@@ -478,7 +480,7 @@ export function FoodPlannerPage({ controller, planner, shopping, tab, setTab }: 
       {active === 'history' ? <HistoryTab controller={controller} /> : null}
       {active === 'favorites' ? <FavoritesTab controller={controller} /> : null}
       {active === 'taste' ? <TasteTab controller={controller} /> : null}
-      {active === 'settings' ? <SettingsTab controller={controller} /> : null}
+      {active === 'settings' ? <SettingsTab controller={controller} planner={planner} /> : null}
     </section>
   );
 }
