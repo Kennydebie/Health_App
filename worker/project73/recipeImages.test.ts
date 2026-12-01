@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createFoodPlannerState } from '../../src/lib/foodPlanner/state';
+import { recipePhotoKey } from '../../src/lib/project73/recipePhotoKey';
 import type { Recipe } from '../../src/types/project73';
 import { deleteCulinaryRecipeData, getCulinaryRecipePage, readCulinaryPlanningLibrary, rememberCulinaryRecipes } from './culinaryRecipes';
-import { discoverCulinaryRecipeImages, readCulinaryRecipeImage } from './recipeImages';
+import { discoverCulinaryRecipeImages, readCulinaryRecipeImage, saveExactRecipeImage } from './recipeImages';
 import { handlePlanner } from './plannerRoutes';
 import { createSqliteD1 } from './testing/sqliteD1';
 
@@ -23,6 +24,19 @@ function provider(imageInfo: Record<string, unknown> = info(), image: Response =
 }
 
 describe('licensed recipe image discovery and private D1 cache', () => {
+  it('projects only the generated exact full-recipe key and keeps archived recipe contents intact', async () => {
+    const db = createSqliteD1();
+    const legacy = { ...recipe, image: '/assets/generic-dish.webp' };
+    await rememberCulinaryRecipes(db, 'one', [legacy], [], [], '2026-12-01T10:00:00Z');
+    const key = recipePhotoKey(legacy)!;
+    await saveExactRecipeImage(db, 'one', key, Uint8Array.from([255, 216, 255, 224, 255, 217]));
+    const page = await getCulinaryRecipePage(db, 'one', null, createFoodPlannerState());
+    expect(page.recipes[0]).toMatchObject({ id: recipe.id, photoKey: key, image: `/api/planner/culinary/images/${key}` });
+    expect(page.recipes[0].imageMetadata).toMatchObject({ provenance: 'ai_generated', photoKey: key });
+    expect((await readCulinaryPlanningLibrary(db, 'one', []))[0]).toEqual(legacy);
+    expect(JSON.stringify(page)).not.toContain('image_base64');
+  });
+
   it('stores a licensed exact source image, attribution and raster bytes, uses its TTL and isolates accounts', async () => {
     const db = createSqliteD1();
     const remote = provider();
@@ -38,17 +52,15 @@ describe('licensed recipe image discovery and private D1 cache', () => {
     expect(remote.urls).toHaveLength(2);
   });
 
-  it('serves raster bytes only for the owning account with private cache headers', async () => {
+  it('keeps standalone legacy cache private but no longer renders it through the exact-photo route', async () => {
     const db = createSqliteD1();
     await discoverCulinaryRecipeImages(db, 'one', [recipe], provider());
     const path = 'https://project75.example/api/planner/culinary/images/' + recipe.id;
     expect((await handlePlanner(new Request(path), { DB: db }, null))?.status).toBe(401);
     expect((await handlePlanner(new Request(path), { DB: db }, 'two'))?.status).toBe(404);
     const response = await handlePlanner(new Request(path), { DB: db }, 'one');
-    expect(response?.headers.get('Content-Type')).toBe('image/png');
-    expect(response?.headers.get('Cache-Control')).toBe('private, max-age=86400');
-    expect(response?.headers.get('Vary')).toBe('Cookie, Authorization');
-    expect(new Uint8Array(await response!.arrayBuffer())).toEqual(png);
+    expect(response?.status).toBe(404);
+    expect((await readCulinaryRecipeImage(db, 'one', recipe.id))?.bytes).toEqual(png);
   });
 
   it('preserves legacy Recipe.image and never fetches an unknown publisher without an approved API', async () => {
@@ -60,7 +72,7 @@ describe('licensed recipe image discovery and private D1 cache', () => {
     expect(remote.urls).toEqual([]);
     await rememberCulinaryRecipes(db, 'one', [legacy], [], [], '2026-12-01T10:00:00Z');
     expect((await readCulinaryPlanningLibrary(db, 'one', []))[0].image).toBe(legacy.image);
-    expect((await getCulinaryRecipePage(db, 'one', null, createFoodPlannerState())).recipes[0].image).toBe(legacy.image);
+    expect((await getCulinaryRecipePage(db, 'one', null, createFoodPlannerState())).recipes[0].image).toBeNull();
   });
 
   it.each([
@@ -106,7 +118,8 @@ describe('licensed recipe image discovery and private D1 cache', () => {
     expect(remembered.recipes[0].imageMetadata?.license).toBe('CC BY-SA 4.0');
     expect((await readCulinaryPlanningLibrary(db, 'one', []))[0].image).toBe(remembered.recipes[0].image);
     const page = await getCulinaryRecipePage(db, 'one', null, createFoodPlannerState());
-    expect(page.recipes[0].imageMetadata?.kind).toBe('source');
+    expect(page.recipes[0].imageMetadata).toBeNull();
+    expect(page.recipes[0].photoKey).toMatch(/^dish_v1_/);
     await rememberCulinaryRecipes(db, 'two', [recipe], [], [], '2026-12-01T10:00:00Z', provider());
     await deleteCulinaryRecipeData(db, 'one');
     expect(await readCulinaryRecipeImage(db, 'one', recipe.id)).toBeNull();

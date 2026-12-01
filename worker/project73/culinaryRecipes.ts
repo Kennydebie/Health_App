@@ -11,7 +11,8 @@ import type { Recipe } from '../../src/types/project73';
 import type { ResearchSource } from '../../src/types/research';
 import type { ShoppingItem } from '../../src/types/shopping';
 import type { D1Database, D1PreparedStatement } from '../dataStore';
-import { deleteCulinaryRecipeImages, discoverCulinaryRecipeImages, readCulinaryRecipeImageMetadata, type RecipeImageOptions } from './recipeImages';
+import { deleteCulinaryRecipeImages, discoverCulinaryRecipeImages, readExactRecipeImageMetadata, type RecipeImageOptions } from './recipeImages';
+import { recipePhotoKey } from '../../src/lib/project73/recipePhotoKey';
 
 const ready = new WeakSet<D1Database>();
 const schema = schemaSql.split(';').map((statement) => statement.trim()).filter(Boolean);
@@ -247,18 +248,21 @@ export async function getCulinaryRecipePage(db: D1Database, userId: string, data
   ]);
   const observations = data ? new Map(mealObservations(data, state).map((record) => [record.id, record])) : new Map<string, MealObservation>();
   let images = new Map<string, import('../../src/types/plannerImage').PlannerImageMetadata | null>();
-  try { images = await readCulinaryRecipeImageMetadata(db, userId, latest.results.map((row) => row.id)); } catch { /* Optional image storage must not break the archive. */ }
+  try { images = await readExactRecipeImageMetadata(db, userId, latest.results.flatMap((row) => { const key = recipePhotoKey(JSON.parse(row.payload) as Recipe); return key ? [key] : []; })); } catch { /* Optional image storage must not break the archive. */ }
   const overrides = data ? nutritionOverrides(data) : {};
   const recipes = latest.results.map((row): CulinaryRecipeView => {
     const recipe = JSON.parse(row.payload) as Recipe;
+    const photoKey = recipePhotoKey(recipe);
+    const photo = photoKey ? images.get(photoKey) : null;
     const now = observations.get(row.id);
     const totals = mealNutrition(recipe, 1, getIngredient, overrides).totals;
     return {
       id: recipe.id, name: recipe.name, cuisine: recipe.cuisine ?? null, method: recipe.method, flavors: recipe.flavors ?? [],
       ingredients: recipe.ingredients.map((item) => ({ name: getIngredient(item.ingredientId)?.name ?? item.ingredientId, amount: item.amount, unit: getIngredient(item.ingredientId)?.unit ?? '' })),
       steps: recipe.steps, sourceUrl: recipe.sourceUrl ?? null, sourceName: row.source_title ?? recipe.sourceName ?? null, sourceAccess: row.source_access ?? 'unknown',
-      image: recipe.image ?? images.get(row.id)?.url ?? null,
-      imageMetadata: images.get(row.id) ?? recipe.imageMetadata ?? null,
+      photoKey: photoKey ?? undefined,
+      image: photo?.url ?? null,
+      imageMetadata: photo ?? null,
       slots: recipe.slots, mainProtein: recipe.mainProtein ?? null,
       isFavorite: Boolean(data?.favoriteRecipeIds.includes(recipe.id) || state.taste.recipeScores[recipe.id] >= 0.3),
       lastPlannedAt: [row.last_planned_at, now?.planned].filter(Boolean).sort().at(-1) ?? null,

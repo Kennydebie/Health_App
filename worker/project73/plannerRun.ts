@@ -601,11 +601,7 @@ async function runClaimed(env: PlannerEnv, deps: Project73Deps, userId: string, 
         discoveries = await researchRecipes(client, data, { repertoire, known: before, products });
       } catch { round.notes.push('Online onderzoek niet beschikbaar. De opgeslagen receptenbibliotheek wordt gebruikt.'); }
     } else if (!canResearch) round.notes.push('Online onderzoek is uitgeschakeld of OPENAI_API_KEY is niet ingesteld.');
-    const timeAvailableForImages = Date.parse(round.startedAt) + round.settings.maxSeconds * 1000 - Date.now();
-    const imageOptions = !options.fetcher && timeAvailableForImages > 15_000
-      ? { allowIllustrations: true, maxRecipes: 2, maxMs: 6000 }
-      : undefined;
-    const remembered = await rememberCulinaryRecipes(db, userId, discoveries, round.sources, existing, now, imageOptions);
+    const remembered = await rememberCulinaryRecipes(db, userId, discoveries, round.sources, existing, now);
     round.archivedRecipes = remembered.inserted;
     const discovered = [...new Map([...before, ...remembered.recipes].map((recipe) => [recipe.id, recipe])).values()];
     let delivery: PlanningCycle['delivery'] = null;

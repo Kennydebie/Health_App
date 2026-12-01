@@ -3,8 +3,9 @@ import { isSameSite, json, rateLimited, readBody } from './http';
 import { approveDelivery, readCulinaryRecipes, readResearchStatus, runPlanner, savePlannerResearchSettings, updateCycleCart, type PlannerEnv, type RunResult } from './plannerRun';
 import { researchSettingsSchema } from '../../src/lib/foodPlanner/researchSettings';
 import type { Project73Deps } from './routes';
-import { readCulinaryRecipeImage } from './recipeImages';
+import { readExactRecipeImage } from './recipeImages';
 import { handleProductImages } from './productImages';
+import { handleRecipeImageBackfill } from './recipeImageBackfill';
 
 const runSchema = z.object({ trigger: z.enum(['manual', 'app_open']) });
 const cycleSchema = z.object({ cycleId: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
@@ -26,6 +27,8 @@ export async function handlePlanner(request: Request, env: PlannerEnv, userId: s
   const path = new URL(request.url).pathname;
   if (!path.startsWith('/api/planner')) return null;
   if (!userId) return json({ code: 'auth_required' }, 401);
+  const recipeImport = await handleRecipeImageBackfill(request, env, userId);
+  if (recipeImport) return recipeImport;
   const productImage = await handleProductImages(request, env, userId);
   if (productImage) return productImage;
   if (path === '/api/planner/research/status' && request.method === 'GET') {
@@ -40,9 +43,10 @@ export async function handlePlanner(request: Request, env: PlannerEnv, userId: s
   }
   const image = /^\/api\/planner\/culinary\/images\/([a-zA-Z0-9_-]{1,120})$/.exec(path);
   if (image && request.method === 'GET') {
+    if (!isSameSite(request)) return json({ code: 'forbidden' }, 403);
     if (!env.DB) return json({ code: 'persistence_unavailable' }, 503);
     try {
-      const cached = await readCulinaryRecipeImage(env.DB, userId, image[1]);
+      const cached = await readExactRecipeImage(env.DB, userId, image[1]);
       if (!cached) return json({ code: 'not_found' }, 404);
       return new Response(new Uint8Array(cached.bytes).buffer, {
         headers: {
@@ -51,6 +55,8 @@ export async function handlePlanner(request: Request, env: PlannerEnv, userId: s
           'Cache-Control': cached.cacheControl,
           'Vary': 'Cookie, Authorization',
           'X-Content-Type-Options': 'nosniff',
+          'Cross-Origin-Resource-Policy': 'same-origin',
+          'Referrer-Policy': 'no-referrer',
         },
       });
     } catch { return json({ code: 'persistence_unavailable' }, 503); }

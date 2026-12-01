@@ -52,12 +52,13 @@ describe('CulinaryPanel source and knowledge evidence', () => {
     expect(markup).not.toContain('Toon oudere recepten');
   });
 
-  it('labels photo cards and searchable filters without presenting an illustration as a recipe photo', () => {
+  it('uses a neutral card without unrelated meal photos and keeps searchable filters', () => {
     const data = knowledge();
     data.recipes[0].isFavorite = true;
     const markup = renderToStaticMarkup(createElement(CulinaryPanel, { knowledge: data }));
     expect(markup).toContain('culinary-recipe-card__photo');
-    expect(markup).toContain('Sfeerbeeld');
+    expect(markup).not.toContain('Sfeerbeeld');
+    expect(markup).not.toContain('/assets/food-planner/vegetable.jpg');
     expect(markup).toContain('type="search"');
     expect(markup).toContain('Alle keukens');
     expect(markup).toContain('aria-label="Filter opgeslagen recepten"');

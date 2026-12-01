@@ -1,6 +1,7 @@
 import imageSchema from '../../drizzle/0007_recipe_images.sql?raw';
 import type { PlannerImageMetadata } from '../../src/types/plannerImage';
 import type { Recipe } from '../../src/types/project73';
+import { isRecipePhotoKey } from '../../src/lib/project73/recipePhotoKey';
 import type { D1Database } from '../dataStore';
 
 const ready = new WeakSet<D1Database>();
@@ -93,6 +94,18 @@ function metadata(row: ImageRow | undefined): PlannerImageMetadata | null {
   try { return row?.metadata ? JSON.parse(row.metadata) as PlannerImageMetadata : null; } catch { return null; }
 }
 
+interface ExactImageMetadata extends PlannerImageMetadata { provenance: 'ai_generated'; photoKey: string }
+function exactMetadata(row: ImageRow | undefined, key: string): ExactImageMetadata | null {
+  const value = metadata(row) as ExactImageMetadata | null;
+  return isRecipePhotoKey(key) && value?.kind === 'illustration' && value.provenance === 'ai_generated'
+    && value.photoKey === key && value.url === `/api/planner/culinary/images/${key}` ? value : null;
+}
+
+export function validRecipeJpeg(bytes: Uint8Array) {
+  return bytes.length >= 5 && bytes.length <= MAX_IMAGE_BYTES && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
+    && bytes[bytes.length - 2] === 255 && bytes[bytes.length - 1] === 217;
+}
+
 async function rowsFor(db: D1Database, userId: string, ids: string[], includeBytes = false) {
   if (!ids.length) return [];
   await ensureCulinaryImageSchema(db);
@@ -103,6 +116,36 @@ async function rowsFor(db: D1Database, userId: string, ids: string[], includeByt
 
 export async function readCulinaryRecipeImageMetadata(db: D1Database, userId: string, ids: string[]) {
   return new Map((await rowsFor(db, userId, ids)).map((row) => [row.recipe_id, metadata(row)]));
+}
+
+/** Exact generated photos use a content fingerprint, independently of legacy title/source caches. */
+export async function readExactRecipeImageMetadata(db: D1Database, userId: string, keys: string[]) {
+  return new Map((await rowsFor(db, userId, keys.filter(isRecipePhotoKey))).map((row) => [row.recipe_id, exactMetadata(row, row.recipe_id)]));
+}
+
+export async function readExactRecipeImage(db: D1Database, userId: string, key: string) {
+  if (!isRecipePhotoKey(key)) return null;
+  const row = (await rowsFor(db, userId, [key], true))[0];
+  if (!exactMetadata(row, key) || row?.content_type !== 'image/jpeg' || !row.image_base64 || row.image_base64.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4) return null;
+  try {
+    const bytes = Uint8Array.from(atob(row.image_base64), (char) => char.charCodeAt(0));
+    return validRecipeJpeg(bytes) ? { bytes, contentType: 'image/jpeg', cacheControl: 'private, no-store' } : null;
+  } catch { return null; }
+}
+
+/** Atomic first-write-wins: a retry or concurrent submission never replaces an accepted exact photo. */
+export async function saveExactRecipeImage(db: D1Database, userId: string, key: string, bytes: Uint8Array) {
+  if (!isRecipePhotoKey(key) || !validRecipeJpeg(bytes)) throw new TypeError('invalid_recipe_image');
+  await ensureCulinaryImageSchema(db);
+  const at = new Date().toISOString();
+  const details: ExactImageMetadata = { url: `/api/planner/culinary/images/${key}`, sourceUrl: '', sourceName: 'Project 75 · AI-illustratie', author: null,
+    license: 'AI-gegenereerde illustratie', licenseUrl: '', kind: 'illustration', verifiedAt: at, width: null, height: null, provenance: 'ai_generated', photoKey: key };
+  const inserted = await db.prepare(`INSERT OR IGNORE INTO project73_culinary_recipe_images
+    (user_id,recipe_id,metadata,image_base64,content_type,checked_at,expires_at) VALUES (?,?,?,?,?,?,?)`)
+    .bind(userId, key, JSON.stringify(details), base64(bytes), 'image/jpeg', at, '9999-12-31T23:59:59.999Z').run();
+  if ((inserted.meta?.changes ?? 0) === 1) return 'successful' as const;
+  if (await readExactRecipeImage(db, userId, key)) return 'already_present' as const;
+  throw new Error('existing_image_conflict');
 }
 
 /** Authenticated response only. No external fetch at display time; client caches for one day. */

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Beef, Carrot, Cookie, CupSoda, Fish, Leaf, Milk, Package, Snowflake, UtensilsCrossed, Wheat } from 'lucide-react';
-import { culinaryHeroImage, mealIllustration, safeCachedRecipeImage, safeIllustrationUrl, safeImageCredit, safePicnicImageUrl, type DisplayRecipeImage } from '../../lib/project73/plannerImages';
+import { culinaryHeroImage, exactRecipeImageUrl, safeIllustrationUrl, safeImageCredit, safePicnicImageUrl, type DisplayRecipeImage } from '../../lib/project73/plannerImages';
 import type { PlannerImageMetadata } from '../../types/plannerImage';
 import './plannerImage.css';
 
@@ -39,7 +39,7 @@ function productIcon(category?: string | null, label?: string) {
   return { Icon: UtensilsCrossed, tone: 'neutral' };
 }
 
-function photoSources(kind: NonNullable<PlannerImageProps['kind']>, recipe?: DisplayRecipeImage, src?: string | null, detailed = false, productId?: string | null): Source[] {
+function photoSources(kind: NonNullable<PlannerImageProps['kind']>, recipe?: DisplayRecipeImage, src?: string | null, productId?: string | null): Source[] {
   if (kind === 'product') {
     const product = safePicnicImageUrl(src) ?? safeIllustrationUrl(src);
     const sources: Source[] = [];
@@ -48,24 +48,15 @@ function photoSources(kind: NonNullable<PlannerImageProps['kind']>, recipe?: Dis
     return sources;
   }
   if (kind === 'hero') return [{ url: safeIllustrationUrl(src) ?? culinaryHeroImage, illustration: false }];
-  const metadata = recipe?.imageMetadata;
-  const approved = safeCachedRecipeImage(metadata?.url);
-  let legacy = safeIllustrationUrl(recipe?.image ?? src);
-  if (detailed && legacy?.startsWith('https://images.unsplash.com/')) {
-    const url = new URL(legacy);
-    url.searchParams.set('w', '960');
-    legacy = url.href;
-  }
-  const result: Source[] = [];
-  if (approved && metadata?.kind === 'source') result.push({ url: approved, illustration: false, metadata });
-  if (legacy) result.push({ url: legacy, illustration: true });
-  if (approved && metadata?.kind === 'illustration') result.push({ url: approved, illustration: true, metadata });
-  result.push({ url: mealIllustration(recipe), illustration: true });
-  return [...new Map(result.map((source) => [source.url, source])).values()];
+  const exact = exactRecipeImageUrl(recipe);
+  if (!exact) return [];
+  // Attribution must describe the same exact asset, never an older recipe/alias image.
+  const metadata = recipe?.imageMetadata?.url === exact ? recipe.imageMetadata : undefined;
+  return [{ url: exact, illustration: false, metadata }];
 }
 
 export function PlannerImage({ kind = 'meal', recipe, category, src, productId, label, priority = false, className = '', showAttribution = false }: PlannerImageProps) {
-  const sources = photoSources(kind, recipe, src, showAttribution, productId);
+  const sources = photoSources(kind, recipe, src, productId);
   // Keep failed requests local to this mounted image, never in account-independent storage.
   const [unavailable, setUnavailable] = useState<string[]>([]);
   const active = sources.find((source) => !unavailable.includes(source.url));
@@ -77,7 +68,6 @@ export function PlannerImage({ kind = 'meal', recipe, category, src, productId, 
   const picture = <span className={`planner-picture planner-picture--${kind} planner-picture--${tone} ${showAttribution ? '' : className}`}>
     <span className="planner-picture__fallback" aria-hidden="true"><Icon /></span>
     {active ? <img key={active.url} src={active.url} alt={active.generated ? `AI-illustratie van ${name}` : kind === 'meal' && !active.illustration ? name : ''} loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : undefined} decoding="async" referrerPolicy="no-referrer" onError={() => setUnavailable((previous) => previous.includes(active.url) ? previous : [...previous, active.url])} /> : null}
-    {kind === 'meal' && (!active || active.illustration) ? <span className="planner-picture__label">Sfeerbeeld</span> : null}
   </span>;
   if (!showAttribution) return picture;
   return <figure className={`planner-picture-figure ${className}`}>

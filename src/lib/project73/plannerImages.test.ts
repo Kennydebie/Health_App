@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { mealIllustration, safeCachedRecipeImage, safeIllustrationUrl, safePicnicImageUrl } from './plannerImages';
+import { exactRecipeImageUrl, safeCachedRecipeImage, safeIllustrationUrl, safePicnicImageUrl } from './plannerImages';
+import { recipePhotoKey, type RecipePhotoIdentity } from './recipePhotoKey';
+
+const recipe: RecipePhotoIdentity = { id: 'kip', name: 'Citroenkip', method: 'pan', ingredients: [{ ingredientId: 'kipfilet', amount: 150 }], steps: ['Bak de kip gaar.'] };
 
 describe('Food Planner media sources', () => {
   it('only accepts the supported Picnic storefront thumbnail URLs', () => {
@@ -15,8 +18,9 @@ describe('Food Planner media sources', () => {
     ]) expect(safePicnicImageUrl(unsafe)).toBeNull();
   });
 
-  it('restricts cached media to the account route and permits local illustration paths', () => {
-    expect(safeCachedRecipeImage('/api/planner/culinary/images/web_123')).not.toBeNull();
+  it('restricts recipe cache URLs to exact keys while retaining product/hero illustration paths', () => {
+    expect(safeCachedRecipeImage(`/api/planner/culinary/images/${recipePhotoKey(recipe)}`)).not.toBeNull();
+    expect(safeCachedRecipeImage('/api/planner/culinary/images/web_123')).toBeNull();
     expect(safeCachedRecipeImage('/api/planner/culinary/images/../data')).toBeNull();
     expect(safeCachedRecipeImage('https://example.test/recipe.jpg')).toBeNull();
     expect(safeIllustrationUrl('/assets/food-planner/lunch.jpg')).not.toBeNull();
@@ -24,11 +28,22 @@ describe('Food Planner media sources', () => {
     expect(safeIllustrationUrl('javascript:alert(1)')).toBeNull();
   });
 
-  it('chooses a recognisable fallback by course and protein without using remote URLs', () => {
-    expect(mealIllustration({ name: 'Yoghurt', slots: ['breakfast'] })).toContain('breakfast.jpg');
-    expect(mealIllustration({ name: 'Broodje', slots: ['lunch'], mainProtein: 'kipfilet' })).toContain('lunch.jpg');
-    expect(mealIllustration({ name: 'Kabeljauw', slots: ['dinner'], mainProtein: 'kabeljauw' })).toContain('fish.jpg');
-    expect(mealIllustration({ name: 'Steak', slots: ['dinner'], mainProtein: 'biefstuk' })).toContain('meat.jpg');
-    expect(mealIllustration({ name: 'Aubergineschotel' })).toContain('vegetable.jpg');
+  it('only addresses the exact recipe, ignoring legacy images and a stale projected key', () => {
+    const exact = `/api/planner/culinary/images/${recipePhotoKey(recipe)}`;
+    expect(exactRecipeImageUrl({ ...recipe, photoKey: 'dish_v1_1111111111111111', image: 'https://images.unsplash.com/photo-unrelated' })).toBe(exact);
+    expect(exactRecipeImageUrl({ name: 'Steak', slots: ['dinner'], mainProtein: 'biefstuk', image: '/assets/food-planner/meat.jpg' })).toBeNull();
+    expect(exactRecipeImageUrl({ name: 'Yoghurt', imageMetadata: {
+      url: '/api/planner/culinary/images/web_123', sourceUrl: 'https://example.com/old-image', sourceName: 'Legacy',
+      author: null, license: 'CC0', licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/',
+      kind: 'source', verifiedAt: '2026-12-01', width: 480, height: 320,
+    } })).toBeNull();
+  });
+
+  it('accepts a validated archive projection, but not incomplete recipe content with a stale projection', () => {
+    const photoKey = recipePhotoKey(recipe)!;
+    expect(exactRecipeImageUrl({ id: recipe.id, name: recipe.name, photoKey })).toBe(`/api/planner/culinary/images/${photoKey}`);
+    expect(exactRecipeImageUrl({ name: recipe.name, photoKey })).toBeNull();
+    expect(exactRecipeImageUrl({ id: recipe.id, name: recipe.name, photoKey: '../other' })).toBeNull();
+    expect(exactRecipeImageUrl({ ...recipe, steps: [], photoKey })).toBeNull();
   });
 });

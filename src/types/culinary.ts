@@ -19,6 +19,8 @@ export interface CulinaryPremium {
 }
 
 export interface CulinaryRecipeView {
+  /** Exact visual fingerprint computed from the full stored recipe by the server. */
+  photoKey?: string | null;
   image?: string | null;
   imageMetadata?: PlannerImageMetadata | null;
   isFavorite?: boolean;
