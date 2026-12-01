@@ -3,6 +3,7 @@ import { currentCycle, plannerState } from '../../src/lib/foodPlanner/cycle';
 import { amsterdamDate } from '../../src/lib/foodPlanner/schedule';
 import { readUserData } from '../dataStore';
 import { json, readBody } from './http';
+import { runDailyPlannerImages } from './plannerImageRefresh';
 import { plannerData, readResearchStatus, runPlanner, type PlannerEnv } from './plannerRun';
 import type { Project73Deps } from './routes';
 
@@ -28,7 +29,15 @@ const tools = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   },
+  {
+    name: 'planner_refresh_images',
+    description: 'For the authorized Site owner, fill missing exact recipe and Picnic product illustrations from stored planner data. Makes at most two attempts per call and six per Amsterdam day, including failures. Returns image keys and counts so the cloud task can verify persistence. Does not read or change the Picnic cart.',
+    inputSchema: { type: 'object', properties: { maxAttempts: { type: 'integer', minimum: 1, maximum: 2 } }, additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  },
 ];
+
+const imageRefreshArguments = z.object({ maxAttempts: z.number().int().min(1).max(2).optional() }).strict();
 
 const rpcSchema = z.object({
   jsonrpc: z.literal('2.0'),
@@ -73,6 +82,17 @@ export async function handlePlannerMcp(request: Request, env: PlannerEnv, userId
   const text = (value: unknown, isError = false) => result({ content: [{ type: 'text', text: JSON.stringify(value) }], isError });
   try {
     if (params.name === 'planner_status') return text(await status(env, userId));
+    if (params.name === 'planner_refresh_images') {
+      const requestSite = request.headers.get('sec-fetch-site');
+      const origin = request.headers.get('origin');
+      if (requestSite === 'cross-site' || requestSite === 'same-site' || (origin && origin !== new URL(request.url).origin)) {
+        return json({ jsonrpc: '2.0', id, error: { code: -32003, message: 'Same-origin Site request required' } }, 403);
+      }
+      const args = imageRefreshArguments.safeParse(params.arguments ?? {});
+      if (!args.success) return json({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Invalid image refresh arguments' } });
+      const refresh = await runDailyPlannerImages(env, userId, args.data);
+      return text(refresh, ['disabled', 'unavailable', 'failed'].includes(refresh.outcome));
+    }
     if (params.name === 'planner_run_current_cycle') {
       const run = await runPlanner(env, deps, userId, { trigger: 'scheduled' });
       return text({ outcome: run.outcome, message: run.message, cycleStart: run.cycleStart, status: await status(env, userId) });

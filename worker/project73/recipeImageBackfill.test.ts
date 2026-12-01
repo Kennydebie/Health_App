@@ -48,7 +48,7 @@ describe('temporary exact recipe image import', () => {
     expect((await handlePlanner(new Request(importUrl), env, null))?.status).toBe(401);
     expect((await handlePlanner(new Request(importUrl), env, 'someone-else'))?.status).toBe(404);
     expect((await handlePlanner(new Request(importUrl, { headers: { 'Sec-Fetch-Site': 'cross-site' } }), env, user))?.status).toBe(403);
-    const response = await handlePlanner(new Request(importUrl), env, user);
+    const response = await handlePlanner(new Request(importUrl, { headers: { 'Sec-Fetch-Site': 'none' } }), env, user);
     expect(response?.status).toBe(200);
     expect(response?.headers.get('Content-Security-Policy')).toContain("default-src 'none'");
     expect(response?.headers.get('Content-Security-Policy')).toContain("form-action 'self'");
@@ -86,7 +86,7 @@ describe('temporary exact recipe image import', () => {
     const url = `${origin}/api/planner/culinary/images/${key}`;
     expect((await handlePlanner(new Request(url), env, null))?.status).toBe(401);
     expect((await handlePlanner(new Request(url), env, 'someone-else'))?.status).toBe(404);
-    const response = await handlePlanner(new Request(url), env, user);
+    const response = await handlePlanner(new Request(url, { headers: { 'Sec-Fetch-Site': 'none' } }), env, user);
     expect(response?.headers.get('Cache-Control')).toBe('private, no-store');
     expect(response?.headers.get('Vary')).toBe('Cookie, Authorization');
     expect(response?.headers.get('Cross-Origin-Resource-Policy')).toBe('same-origin');

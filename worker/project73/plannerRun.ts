@@ -46,6 +46,7 @@ import * as store from './store';
 export interface PlannerEnv extends Project73Env, AssistantEnv {
   DB?: D1Database;
   FOOD_RESEARCH_PROJECT_MONTHLY_LIMIT_USD?: string;
+  P75_IMAGE_OWNER_SHA256?: string;
 }
 
 export type RunOutcome = PlanningRunLog['outcome'];

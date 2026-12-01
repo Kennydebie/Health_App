@@ -15,6 +15,7 @@ import { deleteCulinaryProductData, recordProductDetails, recordProductSearch, v
 import { deleteCulinaryRecipeData } from './culinaryRecipes';
 import type { MediaBucket } from '../media';
 import { deleteProductImages } from './productImages';
+import { deletePlannerImageAttempts } from './plannerImageRefresh';
 
 export interface Project73Env {
   DB?: D1Database;
@@ -641,6 +642,7 @@ export async function deleteProject73Data(request: Request, env: Project73Env, d
   if (!env.DB) return json({ code: 'persistence_unavailable' }, 503);
   await disconnect(env, deps, userId);
   await store.deleteProject73UserData(env.DB, userId, `u:${await sha256Hex(userId)}:`);
+  await deletePlannerImageAttempts(env.DB, userId);
   await deleteProductImages(env.MEDIA, userId);
   await deleteCulinaryProductData(env.DB, userId);
   await deleteCulinaryRecipeData(env.DB, userId);

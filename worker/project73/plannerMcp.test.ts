@@ -21,11 +21,22 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('planner MCP endpoint for scheduled Sites runs', () => {
-  it('lists the two tools and refuses calls without a signed-in user', async () => {
+  it('lists planner tools and refuses calls without a signed-in user', async () => {
     const env: PlannerEnv = { DB: createSqliteD1(), PICNIC_MODE: 'mock' };
     const list = await (await handlePlannerMcp(rpc('tools/list'), env, null)).json() as { result: { tools: Array<{ name: string }> } };
-    expect(list.result.tools.map((tool) => tool.name)).toEqual(['planner_status', 'planner_run_current_cycle']);
+    expect(list.result.tools.map((tool) => tool.name)).toEqual(['planner_status', 'planner_run_current_cycle', 'planner_refresh_images']);
     expect((await handlePlannerMcp(rpc('tools/call', { name: 'planner_run_current_cycle' }), env, null)).status).toBe(401);
+  });
+
+  it('checks image-refresh arguments and keeps an unconfigured account disabled', async () => {
+    const env: PlannerEnv = { DB: createSqliteD1(), PICNIC_MODE: 'mock' };
+    const params = { name: 'planner_refresh_images', arguments: { maxAttempts: 1 } };
+    expect((await handlePlannerMcp(rpc('tools/call', params), env, null)).status).toBe(401);
+    const invalid = await handlePlannerMcp(rpc('tools/call', { ...params, arguments: { maxAttempts: 3 } }), env, 'kenny');
+    expect(await invalid.json()).toMatchObject({ error: { code: -32602 } });
+    const valid = await handlePlannerMcp(rpc('tools/call', params), env, 'kenny');
+    const body = await valid.json() as { result: { content: Array<{ text: string }> } };
+    expect(JSON.parse(body.result.content[0].text)).toMatchObject({ outcome: 'disabled', attempted: 0 });
   });
 
   it('plans the current cycle once and reports the status', async () => {

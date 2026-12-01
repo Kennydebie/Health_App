@@ -43,7 +43,8 @@ export async function handlePlanner(request: Request, env: PlannerEnv, userId: s
   }
   const image = /^\/api\/planner\/culinary\/images\/([a-zA-Z0-9_-]{1,120})$/.exec(path);
   if (image && request.method === 'GET') {
-    if (!isSameSite(request)) return json({ code: 'forbidden' }, 403);
+    const directNavigation = request.headers.get('sec-fetch-site') === 'none' && !request.headers.has('origin');
+    if (!directNavigation && !isSameSite(request)) return json({ code: 'forbidden' }, 403);
     if (!env.DB) return json({ code: 'persistence_unavailable' }, 503);
     try {
       const cached = await readExactRecipeImage(env.DB, userId, image[1]);

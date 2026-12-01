@@ -78,10 +78,12 @@ function importForm(eligible: Map<string, EligibleRecipe>) {
 <style nonce="${nonce}">body{font:16px system-ui;max-width:820px;margin:3rem auto;padding:0 1rem;line-height:1.6}button,input{font:inherit;margin:1rem 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f4f0;padding:1rem}label{display:block}code{overflow-wrap:anywhere}li{margin:.5rem 0}</style></head><body>
 <h1>Exacte receptbeelden importeren</h1><p>Eenmalige import voor het ingelogde account en dit opgeslagen maaltijdplan, inclusief tussendoortjes. Kies JPEG-bestanden met de exacte naam &lt;photoKey&gt;.jpg, maximaal 200.000 bytes per bestand. Bestaande exacte beelden worden behouden. Je menu en accountgegevens worden niet gewijzigd.</p>
 <details open><summary>${eligible.size} toegestane receptbeelden uit dit plan</summary><ul aria-label="Toegestane recepten en bestandsnamen">${[...eligible].map(([key, recipe]) => `<li data-recipe-id="${escapeHtml(recipe.id)}" data-photo-key="${key}"><strong>${escapeHtml(recipe.name)}</strong><br><span>Recept-ID: ${escapeHtml(recipe.id)}</span><br><code>${key}.jpg</code></li>`).join('')}</ul></details>
-<form id="import-form" method="post" enctype="multipart/form-data"><label for="files">JPEG-bestanden</label><input id="files" name="files" type="file" accept="image/jpeg,.jpg" multiple required><details open><summary id="selection-summary">Geen bestanden geselecteerd</summary><ul id="selection" aria-label="Geselecteerde JPEG-bestanden"></ul></details><button id="submit" type="submit" disabled>Geselecteerde afbeeldingen importeren</button></form><pre id="results" role="status" aria-live="polite">Nog niets geïmporteerd.</pre>
+<form id="import-form" method="post" enctype="multipart/form-data"><label for="files">JPEG-bestanden</label><input id="files" name="files" type="file" accept="image/jpeg,.jpg" multiple required><details open><summary id="selection-summary">Geen bestanden geselecteerd</summary><ul id="selection" aria-label="Geselecteerde JPEG-bestanden"></ul></details><button id="submit" type="submit" disabled>Geselecteerde afbeeldingen importeren</button></form><pre id="results" role="status" aria-label="Importstatus" aria-live="polite">Nog niets geïmporteerd.</pre>
+<button id="verify-refresh" type="button" disabled>Controleer automatische beeldaanvulling (maximaal 2 beelden)</button><pre id="refresh-result" role="status" aria-label="Beeldtaakstatus" aria-live="polite">Importeer eerst de gekozen receptbeelden.</pre>
 <script nonce="${nonce}">
 const eligible=new Set(${JSON.stringify([...eligible.keys()])});
 const form=document.getElementById('import-form'),input=document.getElementById('files'),button=document.getElementById('submit'),output=document.getElementById('results');
+const verify=document.getElementById('verify-refresh'), refreshResult=document.getElementById('refresh-result');
 const valid=file=>file.name.endsWith('.jpg')&&eligible.has(file.name.slice(0,-4))&&file.type==='image/jpeg'&&file.size>0&&file.size<=200000;
 input.addEventListener('change',()=>{const files=Array.from(input.files||[]);const list=document.getElementById('selection');
 list.replaceChildren(...files.map(file=>{const row=document.createElement('li');row.textContent=file.name+' — '+file.size+' bytes — '+(valid(file)?'geschikt':'niet toegestaan');return row;}));
@@ -93,7 +95,18 @@ const body=new FormData();for(const file of batch)body.append('files',file,file.
 try{const response=await fetch(location.pathname+location.search,{method:'POST',body,credentials:'same-origin',headers:{Accept:'application/json'}});const data=await response.json();if(!response.ok||!Array.isArray(data.results))throw new Error(data.code||'import_failed');
 for(const item of data.results){if(item.status==='successful')report.successful.push(item.photoKey);else if(item.status==='already_present')report.alreadyPresent.push(item.photoKey);else report.failed.push(item);}}
 catch{for(const file of batch)report.failed.push({filename:file.name,code:'batch_failed_retry_safe'});}report.processed+=batch.length;show();}}
-finally{button.disabled=false;input.disabled=false;show();}});
+finally{button.disabled=false;input.disabled=false;show();
+const stored=new Set([...report.successful,...report.alreadyPresent]);
+if(report.failed.length===0&&[...eligible].every(key=>stored.has(key))){verify.disabled=false;refreshResult.textContent='Gereed voor eenmalige controle.';}}});
+verify.addEventListener('click',async()=>{
+verify.disabled=true;refreshResult.textContent='Beeldtaak wordt gecontroleerd.';
+try {
+const response=await fetch('/mcp',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'planner_refresh_images',arguments:{maxAttempts:2}}})});
+const data=await response.json();
+const result=response.ok&&data.result?.content?.[0]?.text;
+refreshResult.textContent=result||JSON.stringify({outcome:'verification_failed'});
+}catch{refreshResult.textContent=JSON.stringify({outcome:'verification_failed'});}
+});
 </script></body></html>`;
   return new Response(html, { headers: {
     'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Authorization',
@@ -106,8 +119,9 @@ finally{button.disabled=false;input.disabled=false;show();}});
 export async function handleRecipeImageBackfill(request: Request, env: ImageEnv, userId: string): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname !== IMPORT_PATH) return null;
-  if (!isSameSite(request)) return json({ code: 'forbidden' }, 403);
   if (request.method !== 'GET' && request.method !== 'POST') return json({ code: 'not_found' }, 404);
+  const directGet = request.method === 'GET' && request.headers.get('sec-fetch-site') === 'none' && !request.headers.has('origin');
+  if (!directGet && !isSameSite(request)) return json({ code: 'forbidden' }, 403);
   if (!env.DB) return json({ code: 'persistence_unavailable' }, 503);
   const planId = url.searchParams.get('plan');
   if (!planId || !/^[a-zA-Z0-9_-]{1,120}$/.test(planId)) return json({ code: 'not_found' }, 404);
