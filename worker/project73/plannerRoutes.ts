@@ -5,6 +5,7 @@ import { researchSettingsSchema } from '../../src/lib/foodPlanner/researchSettin
 import type { Project73Deps } from './routes';
 import { readCulinaryRecipeImage } from './recipeImages';
 import { handleProductImages } from './productImages';
+import { handleProductImageBackfill } from './productImageBackfill';
 
 const runSchema = z.object({ trigger: z.enum(['manual', 'app_open']) });
 const cycleSchema = z.object({ cycleId: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
@@ -26,6 +27,8 @@ export async function handlePlanner(request: Request, env: PlannerEnv, userId: s
   const path = new URL(request.url).pathname;
   if (!path.startsWith('/api/planner')) return null;
   if (!userId) return json({ code: 'auth_required' }, 401);
+  const backfill = await handleProductImageBackfill(request, env, userId);
+  if (backfill) return backfill;
   const productImage = await handleProductImages(request, env, userId);
   if (productImage) return productImage;
   if (path === '/api/planner/research/status' && request.method === 'GET') {
