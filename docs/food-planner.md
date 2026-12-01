@@ -18,18 +18,31 @@ approval flow in *Boodschappen*).
 - **App-open fallback:** if the cron did not run (e.g. the host does not support Cron
   Triggers), opening the app on a due day starts the same server run. The server
   de-duplicates, so this cannot plan twice.
+- **Scheduled Sites task (MCP):** `POST /mcp` offers two tools, `planner_status` and
+  `planner_run_current_cycle`, for a scheduled OpenAI Sites task that runs while the app is
+  closed. They use the signed-in Site identity, the same de-duplicated run, and cannot approve
+  a delivery, order or pay. Connect the published Site plugin and create the task in Sites;
+  publishing `/mcp` alone does not create a task.
 
 ## Planning pipeline (server, `worker/project73/plannerRun.ts`)
 
 1. Claim the run and check that the cycle is due.
-2. Infer what was bought last cycle (cart emptied after delivery → stock updated).
+2. Book completed Picnic orders into the stock (`delivery.getDeliverySummaries` /
+   `delivery.getDelivery`, read-only). Each order is imported once; a product is linked to an
+   ingredient by its product id from the app's own shopping lists, or only when exactly one
+   ingredient accepts its name. Without an order history (older adapters) the app falls back
+   to "cart emptied after the delivery window = bought".
 3. Optional recipe discovery (max 2 per cycle, see below).
 4. `createCycle` (pure, `src/lib/foodPlanner/cycle.ts`): 3 days of breakfast, lunch, dinner
    and snacks at the kcal/protein targets; at least 2 quick dinners and 1 more complex one;
    one free treat meal per week; about 50 % new vs familiar dishes; 14-day cool-down;
    leftovers and freezer portions; drinks (Cola Zero + 2 rotating); household products only
    when they are probably running out; stock questions for uncertain items.
-5. Product matching (balanced first, cheaper choices when over budget).
+5. Product matching (balanced first, cheaper packages when over budget). Still over budget:
+   at most **two cheaper dinner swaps** (`src/lib/foodPlanner/budgetSwap.ts`). Swaps are
+   priced only with matched packages (missing ingredients get a real product search first),
+   must keep that day within 10 % of the kcal target and ≥ 90 % of protein, and each swap is
+   re-priced before it is kept. Any remaining overrun is shown with its amount.
 6. Cart sync with `applyCartPlan` (target-based diff). Only units the app itself added are
    ever removed; products the user added by hand stay untouched. If the user removes an
    app-added product, it is not re-added for that cycle and the removal is learned from.
@@ -68,8 +81,11 @@ Everything else is dropped and logged on the cycle. Without a key, the curated r
 ## Database
 
 `drizzle/0003_food_planner_runs.sql` adds `project73_planning_runs` (run log + idempotency).
-All other planner state (cycles, inventory, questions, freezer, history, taste, signals) lives
-in the existing user-data payload (schema v14) and merges with the existing conflict handling.
+All other planner state (cycles, inventory, questions, freezer, history, taste, signals,
+imported order ids) lives in the existing user-data payload (schema v15) and merges with the
+existing conflict handling. Data saved by the earlier, parallel Codex planner under the same
+key loads safely: its stock observations and frozen portions are converted, everything else
+is rebuilt.
 
 ## Tests
 
@@ -78,23 +94,22 @@ in the existing user-data payload (schema v14) and merges with the existing conf
   replace, feedback, delivery, scheduling, discovery sources).
 - `worker/project73/plannerRun.test.ts`: the server pipeline against SQLite D1 and the
   mock Picnic adapter (first cycle, no double plan/cart, every 3 days without backfill,
-  user removals, manual products protected, delivery approval, no checkout/payment,
-  live mode without a connection, cron over several users).
+  order history booked once, user removals, manual products protected, delivery approval,
+  no checkout/payment, live mode without a connection, cron over several users).
+- `worker/project73/plannerMcp.test.ts`: the scheduled Sites tools (identity required, plans once).
 
 ## Assumptions
 
 - Prices in tests and demo mode are demo prices. With real Picnic prices the €60 budget
-  may be tighter or looser; the planner then swaps to cheaper products but does not
-  automatically swap meals to save money (it suggests it).
-- Purchases are inferred: when the cart that the app filled is empty after the delivery
-  window, its contents count as bought. picnic-api has no reliable order-history call that
-  we use for this.
+  may be tighter or looser. The first cycle buys more stock (eggs, bread, tins, sauces), so it
+  is usually the most expensive one.
+- Only deliveries from the last 21 days are booked into the stock.
 - Opened packages that are left over count as stock for following cycles.
 
 ## Limitations
 
-- Cron Triggers must be supported by the host. If they are not, planning happens on the
-  first app open on the cycle day (fallback above), not in the background.
+- Background runs need either Cron Triggers on the host or a scheduled Sites task using
+  `/mcp`. Without either, planning happens on the first app open on the cycle day.
 - picnic-api is unofficial; endpoints can change. No endpoints were invented: only methods
   that picnic-api exposes are used.
 - A real cart needs a connected Picnic account (login + SMS 2FA) in the deployed app.

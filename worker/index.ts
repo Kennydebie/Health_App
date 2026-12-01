@@ -6,6 +6,7 @@ import { PROJECT75_PROGRESS_PHOTOS_SCHEMA, PROJECT75_USER_DATA_SCHEMA } from '..
 import { deleteProject73Data, handleProject73, type Project73Env } from './project73/routes';
 import { aiProvider, handleAssistant, type AssistantEnv } from './project73/assistant';
 import { handlePlanner } from './project73/plannerRoutes';
+import { handlePlannerMcp } from './project73/plannerMcp';
 import { runScheduled } from './project73/plannerRun';
 
 interface R2ObjectBody { body: ReadableStream<Uint8Array> }
@@ -440,6 +441,7 @@ export default {
       if (!isSameSite(request)) return json({ code: 'forbidden' }, 403);
       return handleAssistant(request, env, authenticatedUserId(request));
     }
+    if (url.pathname === '/mcp' && request.method === 'POST') return handlePlannerMcp(request, env, authenticatedUserId(request));
     const planner = await handlePlanner(request, env, authenticatedUserId(request));
     if (planner) return planner;
     const project73 = await handleProject73(request, env, authenticatedUserId(request));

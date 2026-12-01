@@ -326,3 +326,35 @@ describe('online recipes keep their real source', () => {
     expect(result.rejected.map((entry) => entry.name)).toEqual(['Verzonnen zalm', 'Onbekend ingrediënt']);
   });
 });
+
+describe('data saved by the earlier Codex planner', () => {
+  it('loads without errors, keeps real stock and frozen portions, and rebuilds the rest', () => {
+    const codex = {
+      version: 1,
+      settings: { enabled: true, anchorDate: '2026-12-01', cycleDays: 3, timezone: 'Europe/Amsterdam', foodBudgetCents: 5500, autoFillCart: true, onlineDiscovery: true, eveningStartHour: 18, eveningEndHour: 22, weeklyFlexibleMeals: 1, cokeZeroPerCycle: 1, rotatingDrinksPerCycle: 2, profileConfigured: true, updatedAt: '2026-12-01T18:00:00Z' },
+      taste: { favorites: ['kipfilet'], lessPreferred: [], preferredCuisines: ['italiaans'], noveltyTarget: 0.5, cooldownDays: 14, updatedAt: '2026-12-01T18:00:00Z' },
+      inventory: [
+        { id: 'stock-eieren', ingredientId: 'eieren', name: 'Eieren', location: 'fridge', status: 'present', amount: 6, unit: 'piece', confirmedAt: '2026-12-01T18:00:00Z', purchasedAt: null, openedAt: null, useBy: null, typicalUseDays: 21, tracked: true, source: 'manual', updatedAt: '2026-12-01T18:00:00Z' },
+        { id: 'stock-x', ingredientId: 'komijn', name: 'Komijn', location: 'spices', status: 'unknown', amount: null, unit: 'g', confirmedAt: null, purchasedAt: null, openedAt: null, useBy: null, typicalUseDays: null, tracked: true, source: 'estimate', updatedAt: '2026-12-01T18:00:00Z' },
+      ],
+      inventoryEvents: [{ id: 'e1', ingredientId: 'eieren', at: '2026-12-01T18:00:00Z', kind: 'confirm', amount: 6, unit: 'piece' }],
+      freezer: [{ id: 'f1', recipeId: 'chili_light', name: 'Chili', portionsRemaining: 2, preparedAt: '2026-11-28', frozenAt: '2026-11-28', recommendedUseBy: '2027-02-28', lastConfirmedAt: '2026-12-01T18:00:00Z', status: 'available', updatedAt: '2026-12-01T18:00:00Z' }],
+      history: [{ id: 'm1', mealId: 'x', recipeId: 'chili_light', name: 'Chili', plannedDate: '2026-11-30', eatenAt: null, mainIngredientIds: [], cuisine: 'mexicaans', method: 'stovetop', flavorProfile: [], nutrition: { kcal: 600, protein: 40, carbs: 0, fat: 0, fiber: 0 }, totalMinutes: 30, sourceUrl: null, status: 'planned', feedback: null, chosenAgain: false, updatedAt: '2026-12-01T18:00:00Z' }],
+      feedback: [{ id: 'fb', cycleStart: '2026-11-28', portions: 'enough', recipeRatings: [], leftovers: null, updatedAt: '2026-12-01T18:00:00Z' }],
+      cycles: [{ id: 'c1', cycleStart: '2026-12-01', cycleEnd: '2026-12-03', phase: 'budget_review', warnings: [], updatedAt: '2026-12-01T18:00:00Z' }],
+    };
+    const data = migrateAppData({ ...createInitialData(), version: 13, foodPlanner: codex } as never);
+    const state = plannerState(data);
+    expect(state.settings.foodBudgetCents).toBe(5500);
+    expect(state.settings.eveningStartHour).toBe(18);
+    expect(state.settings.firstCycleDate).toBe('2026-12-01');
+    expect(state.inventory).toEqual([expect.objectContaining({ itemId: 'eieren', location: 'koelkast', lastEvidence: 'user_confirmed', amount: 6 })]);
+    expect(state.freezer).toEqual([expect.objectContaining({ id: 'f1', recipeId: 'chili_light', portions: 2, status: 'frozen', useBy: '2027-02-28' })]);
+    expect(state.cycles).toEqual([]);
+    expect(state.history).toEqual([]);
+    expect(state.feedback).toEqual([]);
+    // And the planner runs on it.
+    const created = plan(data, '2026-12-01');
+    expect(created.plan.meals.length).toBeGreaterThan(8);
+  });
+});
