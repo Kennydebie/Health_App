@@ -3,20 +3,14 @@ import { buildShoppingItem, conflictingAllergens, desiredCartLines, finalizeItem
 import { computeCartDiff, syncIdempotencyKey, verifyCart } from '../../src/lib/project73/cartSync';
 import { cartPreviewSchema, cartSyncSchema, checkoutAttemptSchema, checkoutSettingsSchema, checkoutStartSchema, deleteAccountSchema, loginSchema, prepareShoppingSchema, selectSlotSchema, updateShoppingItemSchema, verifyCodeSchema } from '../../src/lib/project73/apiSchemas';
 import type { Allergen } from '../../src/types/project73';
-import type { IngredientRequirement, ProductCandidate, ProductDetails, ShoppingItem, ShoppingPlan } from '../../src/types/shopping';
-import { readUserData, type D1Database } from '../dataStore';
-import { withProject73Fields } from '../../src/lib/project73/upgrade';
-import { shoppingBudgetCents, shoppingFingerprint, shoppingRequirements } from '../../src/lib/project73/shoppingFingerprint';
-import { eligibleRecipes } from '../../src/lib/project73/mealPlanner';
-import { plannerContext } from '../../src/lib/project73/selectors';
+import type { CartSnapshot, IngredientRequirement, ProductCandidate, ProductDetails, ShoppingItem, ShoppingPlan } from '../../src/types/shopping';
+import type { D1Database } from '../dataStore';
 import { decryptSecret, encryptionConfigured, encryptSecret, sha256Hex } from './crypto';
 import { isSameSite, json, mapWithConcurrency, rateLimited, readBody } from './http';
 import { PicnicIntegrationError, type PicnicAdapter, type PicnicAuthenticator } from './picnicAdapter';
 import { createLiveAdapter, createLiveAuthenticator } from './picnicLive';
 import { createMockAdapter, resetMockState } from './picnicMock';
 import * as store from './store';
-import * as plannerStore from '../foodPlanner/store';
-import type { CartSnapshot } from '../../src/types/shopping';
 
 export interface Project73Env {
   DB?: D1Database;
@@ -52,7 +46,7 @@ function secretContext(userId: string) {
   return `project73:picnic:${userId}`;
 }
 
-function errorResponse(error: unknown) {
+export function errorResponse(error: unknown) {
   if (error instanceof PicnicIntegrationError) {
     const status = error.kind === 'auth' ? 401 : error.kind === 'rate_limited' ? 429 : error.kind === 'not_found' ? 404 : error.kind === 'checkout_issue' ? 409 : 502;
     const code = error.kind === 'auth' ? 'picnic_reauth_required' : `picnic_${error.kind}`;
@@ -61,7 +55,7 @@ function errorResponse(error: unknown) {
   return json({ code: 'internal_error', message: 'Er ging iets mis. Probeer het opnieuw.' }, 500);
 }
 
-interface ResolvedAdapter { adapter: PicnicAdapter; mode: Mode; demo: boolean }
+export interface ResolvedAdapter { adapter: PicnicAdapter; mode: Mode; demo: boolean }
 
 export async function resolveAdapter(env: Project73Env, deps: Project73Deps, userId: string, allowDemo: boolean): Promise<ResolvedAdapter | Response> {
   const mode = picnicMode(env);
@@ -78,7 +72,7 @@ export async function resolveAdapter(env: Project73Env, deps: Project73Deps, use
   return { adapter: live({ authKey, deviceId: integration.device_id, countryCode: countryCode(env) }), mode, demo: false };
 }
 
-async function markExpiredOnAuthError(env: Project73Env, userId: string, error: unknown) {
+export async function markExpiredOnAuthError(env: Project73Env, userId: string, error: unknown) {
   if (error instanceof PicnicIntegrationError && error.kind === 'auth' && env.DB) await store.updateIntegrationFields(env.DB, userId, { status: 'expired' });
 }
 
@@ -224,7 +218,7 @@ async function cachedDetails(env: Project73Env, userId: string, adapter: PicnicA
   return details;
 }
 
-async function itemForRequirement(env: Project73Env, userId: string, adapter: PicnicAdapter, requirement: IngredientRequirement, options: { mode: 'balanced' | 'cheapest'; staplesAtHome: boolean; allergens: Allergen[] }): Promise<ShoppingItem> {
+export async function itemForRequirement(env: Project73Env, userId: string, adapter: PicnicAdapter, requirement: IngredientRequirement, options: { mode: 'balanced' | 'cheapest'; staplesAtHome: boolean; allergens: Allergen[] }): Promise<ShoppingItem> {
   const ingredient = getIngredient(requirement.ingredientId);
   const fallback: ShoppingItem = { ingredientId: requirement.ingredientId, name: requirement.name, unit: requirement.unit, neededAmount: requirement.amount, pantryAmount: requirement.pantryAmount, netAmount: requirement.netAmount, status: 'no_match', lines: [], alternatives: [], purchasedAmount: 0, surplusAmount: 0, costCents: 0, consumedCostCents: 0, wasteRisk: 'none', manual: false, nutritionVerified: false, meals: requirement.meals, note: 'Onbekend ingrediënt.' };
   if (!ingredient) return fallback;
@@ -250,7 +244,6 @@ async function itemForRequirement(env: Project73Env, userId: string, adapter: Pi
   for (let attempt = 0; attempt < 3 && item.status === 'matched'; attempt += 1) {
     const productId = item.lines[0].product.productId;
     const details: ProductDetails | null = await cachedDetails(env, userId, adapter, productId).catch(() => null);
-    if (!details && options.allergens.length) return { ...item, status: 'no_match', lines: [], costCents: 0, purchasedAmount: 0, note: 'Etiket ontbreekt; dit product wordt met jouw allergieën niet automatisch gekozen.' };
     const conflicts = conflictingAllergens(details, options.allergens);
     if (!conflicts.length) {
       const verified = details?.source === 'picnic' ? details.nutritionPer100 : null;
@@ -267,20 +260,12 @@ async function prepareShopping(request: Request, env: Project73Env, deps: Projec
   const body = await readBody(request, prepareShoppingSchema);
   if (!body.ok) return body.response;
   if (!env.DB) return json({ code: 'persistence_unavailable' }, 503);
-  const snapshot = await readUserData(env.DB, userId);
-  if (!snapshot.data) return json({ code: 'account_not_synced', message: 'Bewaar eerst je voedingsplan in je account en probeer opnieuw.' }, 409);
-  const account = withProject73Fields(snapshot.data);
-  const sourcePlan = account.mealPlans.find((plan) => plan.id === body.value.mealPlanId && plan.status === 'active');
-  if (!sourcePlan || shoppingFingerprint(account, sourcePlan, body.value.fromDate) !== body.value.sourceFingerprint) return json({ code: 'plan_stale', message: 'Je plan of voorkeuren zijn veranderd. Vernieuw de boodschappen.' }, 409);
-  const allowed = new Set(eligibleRecipes(plannerContext(account, body.value.fromDate)).map((recipe) => recipe.id));
-  if (sourcePlan.meals.some((meal) => meal.date >= body.value.fromDate && meal.status === 'planned' && !allowed.has(meal.recipeId))) return json({ code: 'plan_restriction_conflict', message: 'Een maaltijd past niet meer bij je allergieën of voorkeuren. Maak eerst een passend voedingsplan.' }, 409);
-  const authoritative = { ...body.value, requirements: shoppingRequirements(account, sourcePlan, body.value.fromDate), budgetCents: shoppingBudgetCents(account, sourcePlan), allergens: account.planningPreferences.allergens, staplesAtHome: account.planningPreferences.staplesAtHome };
   const resolved = await resolveAdapter(env, deps, userId, body.value.demo);
   if (resolved instanceof Response) return resolved;
   // The limit protects Picnic from excessive searches; demo data makes no external calls.
   if (!resolved.demo && rateLimited(`${userId}:prepare`, 20, 60 * 60_000)) return json({ code: 'rate_limited', message: 'Even wachten: te veel zoekopdrachten.' }, 429);
   try {
-    const items = await mapWithConcurrency(authoritative.requirements, 3, (requirement) => itemForRequirement(env, userId, resolved.adapter, requirement, authoritative));
+    const items = await mapWithConcurrency(body.value.requirements, 3, (requirement) => itemForRequirement(env, userId, resolved.adapter, requirement, body.value));
     const now = new Date().toISOString();
     const plan: ShoppingPlan = {
       id: `shop_${crypto.randomUUID()}`,
@@ -290,9 +275,7 @@ async function prepareShopping(request: Request, env: Project73Env, deps: Projec
       source: resolved.adapter.source,
       version: 1,
       mode: body.value.mode,
-      budgetCents: authoritative.budgetCents,
-      sourceFingerprint: body.value.sourceFingerprint,
-      fromDate: body.value.fromDate,
+      budgetCents: body.value.budgetCents,
       items,
       totals: shoppingTotals(items),
       cartApplied: {},
@@ -312,14 +295,12 @@ async function readPlan(env: Project73Env, userId: string, id: string) {
   return plan ? json({ plan }) : json({ code: 'not_found' }, 404);
 }
 
-async function updatePlanItem(request: Request, env: Project73Env, deps: Project73Deps, userId: string, id: string) {
+async function updatePlanItem(request: Request, env: Project73Env, userId: string, id: string) {
   const body = await readBody(request, updateShoppingItemSchema);
   if (!body.ok) return body.response;
   if (!env.DB) return json({ code: 'persistence_unavailable' }, 503);
   const plan = await store.getShoppingPlan(env.DB, userId, id);
   if (!plan) return json({ code: 'not_found' }, 404);
-  const freshness = await validateShoppingSource(env.DB, userId, plan);
-  if (freshness) return freshness;
   const item = plan.items.find((entry) => entry.ingredientId === body.value.ingredientId);
   const ingredient = getIngredient(body.value.ingredientId);
   if (!item || !ingredient) return json({ code: 'not_found' }, 404);
@@ -328,7 +309,7 @@ async function updatePlanItem(request: Request, env: Project73Env, deps: Project
     next = { ...finalizeItem({ ...item, status: 'removed' }, [], ingredient), status: 'removed', manual: true };
   } else if (body.value.action === 'restore') {
     const candidates = [...item.lines.map((line) => line.product), ...item.alternatives.map((alternative) => alternative.product)];
-    next = buildShoppingItem({ requirement: { category: item.category, ingredientId: item.ingredientId, name: item.name, unit: item.unit, amount: item.neededAmount, pantryAmount: item.pantryAmount, netAmount: item.netAmount, staple: Boolean(ingredient.staple), meals: item.meals }, ingredient, candidates, staplesAtHome: false, mode: plan.mode });
+    next = buildShoppingItem({ requirement: { ingredientId: item.ingredientId, name: item.name, unit: item.unit, amount: item.neededAmount, pantryAmount: item.pantryAmount, netAmount: item.netAmount, staple: Boolean(ingredient.staple), meals: item.meals }, ingredient, candidates, staplesAtHome: false, mode: plan.mode });
   } else {
     const { productId, count } = body.value;
     // Only products that came from the real search for this item can be selected.
@@ -339,49 +320,17 @@ async function updatePlanItem(request: Request, env: Project73Env, deps: Project
     next = { ...finalizeItem({ ...item, status: 'matched' }, [{ product: candidate.product, count, coverage: candidate.coverage }], ingredient), manual: true, note: undefined };
   }
   const items = plan.items.map((entry) => entry.ingredientId === item.ingredientId ? next : entry);
-  if (next.status === 'matched') {
-    const snapshot = await readUserData(env.DB, userId);
-    const allergens = snapshot.data?.planningPreferences.allergens ?? [];
-    const resolved = await resolveAdapter(env, deps, userId, plan.source === 'demo');
-    if (resolved instanceof Response) return resolved;
-    for (const line of next.lines) {
-      const details = await cachedDetails(env, userId, resolved.adapter, line.product.productId).catch(() => null);
-      if (allergens.length && (!details || conflictingAllergens(details, allergens).length)) return json({ code: 'product_allergen_conflict', message: 'Het etiket past niet bij je allergieën of kon niet worden gecontroleerd.' }, 409);
-      next.nutritionPer100 = details?.source === 'picnic' ? details.nutritionPer100 : null;
-      next.nutritionVerified = Boolean(next.nutritionPer100);
-    }
-  }
   const updated: ShoppingPlan = { ...plan, items, totals: shoppingTotals(items), version: plan.version + 1, updatedAt: new Date().toISOString() };
-  if (updated.budgetCents !== null && (updated.totals.foodDrinkCostCents ?? updated.totals.costCents) > updated.budgetCents && (updated.totals.foodDrinkCostCents ?? updated.totals.costCents) > (plan.totals.foodDrinkCostCents ?? plan.totals.costCents)) return json({ code: 'budget_exceeded', message: 'Deze keuze overschrijdt je budget voor eten en drinken. Kies een goedkoper alternatief.' }, 409);
   await store.saveShoppingPlan(env.DB, userId, updated);
   return json({ plan: updated });
 }
 
 // ── Cart ────────────────────────────────────────────────────────────────────
 
-async function validateShoppingSource(db: D1Database, userId: string, plan: ShoppingPlan) {
-  const snapshot = await readUserData(db, userId);
-  if (!snapshot.data || !plan.sourceFingerprint || !plan.fromDate) return json({ code: 'plan_stale', message: 'Vernieuw eerst je boodschappen op basis van je opgeslagen voedingsplan.' }, 409);
-  const data = withProject73Fields(snapshot.data);
-  const source = data.mealPlans.find((item) => item.id === plan.mealPlanId && item.status === 'active');
-  if (!source || shoppingFingerprint(data, source, plan.fromDate) !== plan.sourceFingerprint || shoppingBudgetCents(data, source) !== plan.budgetCents) return json({ code: 'plan_stale', message: 'Je maaltijden, voorraad of doelen zijn veranderd. Vernieuw de boodschappen voordat je je mandje vult.' }, 409);
-  return null;
-}
-
-function shoppingConstraintError(plan: ShoppingPlan) {
-  if (plan.budgetCents !== null && (plan.totals.foodDrinkCostCents ?? plan.totals.costCents) > plan.budgetCents) return json({ code: 'budget_exceeded', message: 'De verpakkingen voor eten en drinken kosten meer dan je budget. Huishoudelijke producten tellen apart.' }, 409);
-  const incomplete = plan.items.some((item) => item.netAmount > 0 && !['covered_by_pantry', 'staple_at_home', 'removed'].includes(item.status) && (item.status !== 'matched' || item.purchasedAmount < item.netAmount || item.lines.some((line) => !Number.isFinite(line.product.priceCents) || line.product.priceCents <= 0 || line.product.isUnavailable)));
-  return incomplete ? json({ code: 'shopping_incomplete', message: 'De lijst is nog niet compleet geprijsd of bevat te weinig/ontbrekende producten. Los dit eerst op.' }, 409) : null;
-}
-
 async function planAndAdapter(env: Project73Env, deps: Project73Deps, userId: string, shoppingPlanId: string) {
   if (!env.DB) return json({ code: 'persistence_unavailable' }, 503);
   const plan = await store.getShoppingPlan(env.DB, userId, shoppingPlanId);
   if (!plan) return json({ code: 'not_found' }, 404);
-  const freshness = await validateShoppingSource(env.DB, userId, plan);
-  if (freshness) return freshness;
-  const constraint = shoppingConstraintError(plan);
-  if (constraint) return constraint;
   const resolved = await resolveAdapter(env, deps, userId, plan.source === 'demo');
   if (resolved instanceof Response) return resolved;
   if (resolved.adapter.source !== plan.source) return json({ code: 'source_mismatch', message: 'Deze lijst is met demodata gemaakt. Maak een nieuwe lijst met je Picnic-account.' }, 409);
@@ -395,8 +344,8 @@ async function cartPreview(request: Request, env: Project73Env, deps: Project73D
   if (context instanceof Response) return context;
   try {
     const cart = await context.adapter.getCart();
-    const diff = computeCartDiff(cart.lines, desiredCartLines(context.plan), await ownedCartCounts(env.DB!, userId, cart, context.plan), { countExistingItems: body.value.countExistingItems });
-    const idempotencyKey = await syncIdempotencyKey(`${context.plan.id}:${crypto.randomUUID()}`, context.plan.version, diff);
+    const diff = computeCartDiff(cart.lines, desiredCartLines(context.plan), context.plan.cartApplied, { countExistingItems: body.value.countExistingItems });
+    const idempotencyKey = await syncIdempotencyKey(context.plan.id, context.plan.version, diff);
     return json({ cart, diff, idempotencyKey, planVersion: context.plan.version, source: context.adapter.source });
   } catch (error) {
     await markExpiredOnAuthError(env, userId, error);
@@ -404,24 +353,7 @@ async function cartPreview(request: Request, env: Project73Env, deps: Project73D
   }
 }
 
-async function ownedCartCounts(db: D1Database, userId: string, cart: CartSnapshot, plan: ShoppingPlan) {
-  const ownership = await plannerStore.readCartOwnership(db, userId);
-  if (!ownership) return plan.cartApplied;
-  if (ownership.uncertain || (ownership.cartId && cart.cartId && ownership.cartId !== cart.cartId)) return {};
-  const current = new Map(cart.lines.map((line) => [line.productId, line.count]));
-  // An unexplained manual change makes ownership ambiguous. Never remove those units.
-  return Object.fromEntries(Object.entries(ownership.counts).filter(([id]) => (current.get(id) ?? 0) === (ownership.observedCounts[id] ?? 0)));
-}
-
 async function cartSync(request: Request, env: Project73Env, deps: Project73Deps, userId: string) {
-  if (!env.DB) return json({ code: 'persistence_unavailable' }, 503);
-  const token = await plannerStore.acquireLease(env.DB, userId, 'cart');
-  if (!token) return json({ code: 'sync_in_progress', message: 'Je mandje wordt al bijgewerkt. Probeer het zo opnieuw.' }, 409);
-  try { return await cartSyncUnlocked(request, env, deps, userId); }
-  finally { await plannerStore.releaseLease(env.DB, userId, 'cart', token); }
-}
-
-async function cartSyncUnlocked(request: Request, env: Project73Env, deps: Project73Deps, userId: string) {
   if (rateLimited(`${userId}:sync`, 30, 60 * 60_000)) return json({ code: 'rate_limited' }, 429);
   const body = await readBody(request, cartSyncSchema);
   if (!body.ok) return body.response;
@@ -436,18 +368,42 @@ async function cartSyncUnlocked(request: Request, env: Project73Env, deps: Proje
     if (existing.status === 'in_progress') return json({ code: 'sync_in_progress', message: 'Je mandje wordt al bijgewerkt.' }, 409);
     return json({ code: 'sync_failed_before', message: 'Deze synchronisatie mislukte eerder. Bekijk de wijzigingen opnieuw.' }, 409);
   }
-  const applied: Array<{ productId: string; action: 'add' | 'remove'; count: number }> = [];
+  try {
+    const result = await applyCartPlan(db, userId, context.plan, context.adapter, { countExistingItems: body.value.countExistingItems, operationId });
+    return json(result);
+  } catch (error) {
+    await markExpiredOnAuthError(env, userId, error);
+    return errorResponse(error);
+  }
+}
+
+export interface CartApplyResult {
+  status: 'synced' | 'partial';
+  applied: Array<{ productId: string; action: 'add' | 'remove'; count: number }>;
+  mismatches: Array<{ productId: string; expected: number; actual: number }>;
+  failure: string | null;
+  cart: CartSnapshot;
+  plan: ShoppingPlan;
+  source: ShoppingPlan['source'];
+}
+
+/**
+ * Brings the Picnic cart to the plan's quantities (target-based, so a repeat never doubles items)
+ * and records which units the app placed. Only units the app added earlier can be removed;
+ * products the user added themselves are never touched. Never starts checkout.
+ * The caller must have claimed `operationId` with store.claimSyncOperation.
+ */
+export async function applyCartPlan(db: D1Database, userId: string, plan: ShoppingPlan, adapter: PicnicAdapter, options: { countExistingItems: boolean; operationId: string }): Promise<CartApplyResult> {
+  const applied: CartApplyResult['applied'] = [];
   try {
     // Always recompute from a fresh cart read: target-based, so a repeat never doubles quantities.
-    const cart = await context.adapter.getCart();
-    const owned = await ownedCartCounts(db, userId, cart, context.plan);
-    const diff = computeCartDiff(cart.lines, desiredCartLines(context.plan), owned, { countExistingItems: body.value.countExistingItems });
-    await plannerStore.saveCartOwnership(db, userId, { counts: owned, observedCounts: Object.fromEntries(cart.lines.map((line) => [line.productId, line.count])), cartId: cart.cartId ?? null, uncertain: true });
+    const cart = await adapter.getCart();
+    const diff = computeCartDiff(cart.lines, desiredCartLines(plan), plan.cartApplied, { countExistingItems: options.countExistingItems });
     let failure: string | null = null;
     for (const operation of diff.operations) {
       try {
-        if (operation.action === 'add') await context.adapter.addToCart(operation.productId, operation.count);
-        else await context.adapter.removeFromCart(operation.productId, operation.count);
+        if (operation.action === 'add') await adapter.addToCart(operation.productId, operation.count);
+        else await adapter.removeFromCart(operation.productId, operation.count);
         applied.push({ productId: operation.productId, action: operation.action, count: operation.count });
       } catch (error) {
         failure = error instanceof PicnicIntegrationError ? error.message : 'Onbekende fout';
@@ -455,7 +411,7 @@ async function cartSyncUnlocked(request: Request, env: Project73Env, deps: Proje
         break;
       }
     }
-    const after = await context.adapter.getCart();
+    const after = await adapter.getCart();
     const mismatches = verifyCart(after.lines, diff.targetCounts);
     const afterCounts = new Map<string, number>();
     for (const line of after.lines) afterCounts.set(line.productId, (afterCounts.get(line.productId) ?? 0) + line.count);
@@ -466,16 +422,14 @@ async function cartSyncUnlocked(request: Request, env: Project73Env, deps: Proje
       if (ours > 0) cartApplied[productId] = ours;
     }
     const now = new Date().toISOString();
-    const updated: ShoppingPlan = { ...context.plan, cartApplied, cartSyncedAt: now, updatedAt: now };
+    const updated: ShoppingPlan = { ...plan, cartApplied, cartSyncedAt: now, updatedAt: now };
     await store.saveShoppingPlan(db, userId, updated);
-    await plannerStore.saveCartOwnership(db, userId, { counts: cartApplied, observedCounts: Object.fromEntries(after.lines.map((line) => [line.productId, line.count])), cartId: after.cartId ?? null, uncertain: Boolean(failure || mismatches.length) });
-    const result = { status: failure || mismatches.length ? 'partial' : 'synced', applied, mismatches, failure, cart: after, plan: updated, source: context.adapter.source };
-    await store.finishSyncOperation(db, operationId, failure ? 'failed' : 'completed', result);
-    return json(result);
+    const result: CartApplyResult = { status: failure || mismatches.length ? 'partial' : 'synced', applied, mismatches, failure, cart: after, plan: updated, source: adapter.source };
+    await store.finishSyncOperation(db, options.operationId, failure ? 'failed' : 'completed', result);
+    return result;
   } catch (error) {
-    await store.finishSyncOperation(db, operationId, 'failed', { applied, error: error instanceof Error ? error.message : 'unknown' });
-    await markExpiredOnAuthError(env, userId, error);
-    return errorResponse(error);
+    await store.finishSyncOperation(db, options.operationId, 'failed', { applied, error: error instanceof Error ? error.message : 'unknown' });
+    throw error;
   }
 }
 
@@ -668,7 +622,7 @@ export async function handleProject73(request: Request, env: Project73Env, userI
     }
     const planMatch = /^\/api\/shopping\/plans\/([A-Za-z0-9_-]+)$/.exec(path);
     if (planMatch && request.method === 'GET') return await readPlan(env, userId, planMatch[1]);
-    if (planMatch && request.method === 'PATCH') return await updatePlanItem(request, env, deps, userId, planMatch[1]);
+    if (planMatch && request.method === 'PATCH') return await updatePlanItem(request, env, userId, planMatch[1]);
     return json({ code: 'not_found' }, 404);
   } catch (error) {
     return errorResponse(error);

@@ -76,15 +76,15 @@ describe('progress coach', () => {
   });
 
   it('suggests a small reduction only with reliable data and good adherence', () => {
-    const result = assessProgress({ ...base, rate: { kgPerWeek: 0.0, spanDays: 35, weighIns: 6, reliable: true }, adherence: goodAdherence });
+    const result = assessProgress({ ...base, rate: { kgPerWeek: 0.0, spanDays: 24, weighIns: 9, reliable: true }, adherence: goodAdherence });
     expect(result.tone).toBe('stable');
     expect(result.calorieAdjustment?.deltaKcal).toBe(-100);
-    const tooSoon = assessProgress({ ...base, daysSinceTargetChange: 5, rate: { kgPerWeek: 0.0, spanDays: 35, weighIns: 6, reliable: true }, adherence: goodAdherence });
+    const tooSoon = assessProgress({ ...base, daysSinceTargetChange: 5, rate: { kgPerWeek: 0.0, spanDays: 24, weighIns: 9, reliable: true }, adherence: goodAdherence });
     expect(tooSoon.calorieAdjustment).toBeNull();
   });
 
   it('protects muscle when losing too fast', () => {
-    const result = assessProgress({ ...base, rate: { kgPerWeek: 1.1, spanDays: 35, weighIns: 6, reliable: true }, adherence: goodAdherence });
+    const result = assessProgress({ ...base, rate: { kgPerWeek: 1.1, spanDays: 21, weighIns: 8, reliable: true }, adherence: goodAdherence });
     expect(result.tone).toBe('faster');
     expect(result.calorieAdjustment?.deltaKcal).toBeGreaterThan(0);
   });

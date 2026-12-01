@@ -180,11 +180,8 @@ export function recommendTargets(
 export const DEFAULT_METABOLIC_SETTINGS: MetabolicSettings = {
   version: 1,
   activityFactor: 1.2,
-  baselineWeightKg: 86,
-  weighInWeekday: 1,
-  calibrationEnabled: true,
   timeframeMonths: 12,
-  previousGoalWeightKg: 75,
+  previousGoalWeightKg: null,
   pace: 'target',
   desiredLossKgPerWeek: [0.25, 0.5],
   strengthSessionsPerWeek: 2,

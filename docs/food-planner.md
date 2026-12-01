@@ -1,31 +1,115 @@
-# Food Planner: uitvoering en grenzen
+# AI Food Planner & Picnic automation
 
-De planner onder **Mijn voedingsplan** gebruikt bij de eerste activering de expliciete startinvoer 88 kg, doel75 kg, leeftijd30, lengte174cm en activiteitsfactor1,2. Hij verzint geen wegingen en behoudt bestaande gezondheids- en trainingsgegevens. Daarna blijven eigen profielwijzigingen behouden. De bestaande conservatieve [voedingsberekening](nutrition-planning.md) bepaalt energie, eiwit en porties; AI levert geen voedings- of prijsgetallen.
+The Food Planner (tab **Food Planner**) plans food, drinks and household products in fixed
+3-day cycles and prepares the Picnic cart. It never orders or pays: the user approves the
+delivery slot and completes the order in Picnic (or through the existing, flag-gated
+approval flow in *Boodschappen*).
 
-## Kalender en onbemande toegang
+## Cycle and schedule
 
-Cycli beginnen op 1 december2026 en vervolgens iedere drie kalenderdagen in Europe/Amsterdam. Datumrekenen gebruikt geen 72-uursinterval of maandgebonden cron. Bij gemiste cycli wordt uitsluitend de huidige cyclus ingehaald. D1 bewaart unieke gebruiker/cyclus-records, accountrevisies, leases, import-ID's en mandje-eigendom. Een herhaling hervat het bestaande menu.
+- Cycles start on **1 December 2026** and then every 3 days (Europe/Amsterdam): 1, 4, 7 Dec, …
+- A cycle is planned on its start date. The Worker cron (`23 4-21 * * *`, UTC, every hour)
+  calls `runScheduled`, which plans the current cycle for every user whose cycle is due.
+- **No double planning:** every run first claims `run_key = cycle:<start>` in
+  `project73_planning_runs` (unique per user). A second run for the same cycle (cron, a
+  manual "Plan nu" or the app-open fallback) finds the claim and stops.
+- **No backfill:** if a start date was missed, only the current cycle is planned, never the
+  missed ones (`decideRun` in `src/lib/foodPlanner/schedule.ts`).
+- **App-open fallback:** if the cron did not run (e.g. the host does not support Cron
+  Triggers), opening the app on a due day starts the same server run. The server
+  de-duplicates, so this cannot plan twice.
+- **Scheduled Sites task (MCP):** `POST /mcp` offers two tools, `planner_status` and
+  `planner_run_current_cycle`, for a scheduled OpenAI Sites task that runs while the app is
+  closed. They use the signed-in Site identity, the same de-duplicated run, and cannot approve
+  a delivery, order or pay. Connect the published Site plugin and create the task in Sites;
+  publishing `/mcp` alone does not create a task.
 
-`POST /api/food-planner/run` en MCP-tool `planner_run_current_cycle` delen dezelfde uitvoering. Beide gebruiken uitsluitend de door Sites geauthenticeerde identiteit. Een service-bypasstoken is geen gebruikersidentiteit. MCP-argument `activate=true` voert eenmalig dezelfde profielinstelling uit als de startknop. `planner_status` leest de opgeslagen uitkomst. De tools kunnen geen bezorging goedkeuren, bestellen of betalen.
+## Planning pipeline (server, `worker/project73/plannerRun.ts`)
 
-Voor gesloten-app uitvoering moet de gepubliceerde Site-plugin aangesloten zijn en een gekoppelde Sites-cloudtaak bestaan. Publicatie van `/mcp` alleen bewijst geen actieve koppeling of taak. Verifieer een echte MCP-schrijfactie en lees de opgeslagen cyclus terug voordat een taak wordt ingesteld. Iedere taak gebruikt de Site-plugin om alleen de huidige cyclus voor de geauthenticeerde eigenaar voor te bereiden, leest de uitkomst terug en meldt benodigde voorraadantwoorden/budgetproblemen. Geen credentials in prompts, gekopieerde identiteitheaders, browserautomatisering of willekeurige accountselectie. De interface toont eerlijk dat een volgende cyclusdatum nog geen bewijs van een actieve taak is. Het openen van de app biedt aanvullend een inhaalpoging voor een ontbrekende huidige cyclus.
+1. Claim the run and check that the cycle is due.
+2. Book completed Picnic orders into the stock (`delivery.getDeliverySummaries` /
+   `delivery.getDelivery`, read-only). Each order is imported once; a product is linked to an
+   ingredient by its product id from the app's own shopping lists, or only when exactly one
+   ingredient accepts its name. Without an order history (older adapters) the app falls back
+   to "cart emptied after the delivery window = bought".
+3. Optional recipe discovery (max 2 per cycle, see below).
+4. `createCycle` (pure, `src/lib/foodPlanner/cycle.ts`): 3 days of breakfast, lunch, dinner
+   and snacks at the kcal/protein targets; at least 2 quick dinners and 1 more complex one;
+   one free treat meal per week; about 50 % new vs familiar dishes; 14-day cool-down;
+   leftovers and freezer portions; drinks (Cola Zero + 2 rotating); household products only
+   when they are probably running out; stock questions for uncertain items.
+5. Product matching (balanced first, cheaper packages when over budget). Still over budget:
+   at most **two cheaper dinner swaps** (`src/lib/foodPlanner/budgetSwap.ts`). Swaps are
+   priced only with matched packages (missing ingredients get a real product search first),
+   must keep that day within 10 % of the kcal target and ≥ 90 % of protein, and each swap is
+   re-priced before it is kept. Any remaining overrun is shown with its amount.
+6. Cart sync with `applyCartPlan` (target-based diff). Only units the app itself added are
+   ever removed; products the user added by hand stay untouched. If the user removes an
+   app-added product, it is not re-added for that cycle and the removal is learned from.
+7. Delivery proposal: the first **evening** slot (from 17:00 by default, adjustable in *Instellingen*) on or after the cycle day.
+   If no evening slot exists, the best alternative is shown and needs explicit approval.
+   The slot is only selected at Picnic after the user taps "Keur dit tijdvak goed".
+8. Budget summary: food + drinks against €60, household separate, delivery/fees separate,
+   and the total. Overruns are shown with the amount.
 
-## Receptonderzoek, variatie en feedback
+## Endpoints
 
-OpenAI Responses `web_search` zoekt op begrensde receptuitgevers. Daarna volgen strikt gestructureerde, gevalideerde eigen receptbewerkingen met bekende ingrediënt-ID's en deterministische voedingsberekening. Alleen werkelijk teruggegeven zoekbronnen kunnen worden gekoppeld. Zoekvragen bevatten smaakvoorkeuren en recente gerechtnamen, geen gewichten, account-ID's of Picnic-gegevens. Webinhoud is brondata, nooit instructies voor applicatieacties. Bij ontbrekende toegang, timeout, weigering of ongeldige ideeën volgt zichtbare terugval op opgeslagen gecontroleerde inspiratiebronnen.
+| Route | Body | What it does |
+| --- | --- | --- |
+| `POST /api/planner/run` | `{ trigger: 'manual' \| 'app_open' }` | Plans the current cycle if due (idempotent). |
+| `POST /api/planner/cart` | `{ cycleId }` | Re-syncs the cart after menu changes or answers. |
+| `POST /api/planner/delivery` | `{ cycleId, slotId }` | Selects the approved slot at Picnic. |
 
-Het maaltijdgeheugen bewaart bron, keuken, smaak, techniek, kooktijd, voedingsschatting, planning/eetdatum, feedback en vervangingen. Selectie weegt recente gerechten, ingrediënten, keukens, smaken en waarderingen mee. Ongeveer50% ontdekking is een zachte voorkeur over cycli, geen garantie bij conflicterende voedings-, budget- of dieetbeperkingen. Vrijwel identieke gerechten krijgen standaard14dagen rust; bewust opnieuw kiezen kan hiervan afwijken. Twee van drie avondgerechten moeten binnen30minuten **totale** bereidingstijd passen; afwijkingen verschijnen als waarschuwing. Zondag biedt ruimte voor een comfortmaaltijd binnen de dagdoelen, maximaal één in zeven dagen. Eén afwijzing wordt geen permanente dieetrestrictie. Portiefeedback beïnvloedt maaltijdvolume zonder automatisch calorieën te verlagen.
+All three require a signed-in, same-site request and are rate-limited. They return
+`{ outcome, message, cycleStart, snapshot }`; the client adopts the snapshot.
+The Worker never calls `startCheckout`, `initiatePayment` or `confirmOrder` from the planner
+(covered by a test that fails if it does).
 
-## Voorraad, diepvries en kosten
+## Recipe discovery
 
-Alleen bevestigde voldoende hoeveelheden worden van essentiële ingrediënten afgetrokken. Aankopen zijn aanvankelijk onzeker; verbruik, ouderdom, houdbaarheid en antwoorden wijzigen de schatting. Melk wordt eerder onzeker dan droge kruiden. Alleen werkelijk voltooide Picnic-leveringen leveren aankoopinformatie; import-ID's voorkomen dubbele verwerking. Ambigue productmatches creëren geen voorraad. Een mandje is geen aankoop. Standaardkruiden hebben een snelle inventarisatie met relevante uitzonderingen. Iedere cyclus bevat één Coca-Cola Zero en twee wisselende caloriearme dranken; aanwezige voorraad voorkomt ophoping. Water en ongezoete thee blijven de dagelijkse basis. Huishoudelijke producten worden alleen aangevuld wanneer bijgehouden en expliciet op; twijfel vraagt bevestiging en kosten tellen apart.
+When an AI key is configured, the Worker asks the model (OpenAI `web_search` or Anthropic
+`web_search` server tool) for at most 2 new dinner recipes. Validation
+(`src/lib/foodPlanner/discovery.ts`) only accepts a recipe when:
 
-Diepvriesmaaltijden vereisen bevestigde kook- en invriesdatum en porties. Dezelfde batch wordt niet dubbel geboekt. Beschikbare, recent bevestigde porties kunnen ingepland worden; reserveringen worden niet dubbel geteld. Pas ‘Gegeten’ boekt verbruik met unieke actie-ID. Onzekere, verlopen, opgegeten of weggegooide porties worden niet automatisch gebruikt. Bewaaradvies: binnen twee uur koelen, koelkast op4°C maximaal twee dagen, ingevroren doorgaans drie maanden; veilig ontdooien en één keer door en door opwarmen. [Voedingscentrum](https://www.voedingscentrum.nl/nl/thema/5xveilig/Kliekjes.aspx).
+- its `sourceUrl` is one of the URLs the search tool actually returned in that request,
+- every ingredient exists in the app's catalogue (nutrition, prices and packages are always
+  computed by the app, not by the model),
+- it is not already known.
 
-Eerst menu, dan voorraadvragen, daarna live Picnic-productmatching. De server berekent zelf behoeften, verpakkingen, restricties en budget vanuit het opgeslagen account. Klantgetallen worden niet vertrouwd. Eten/drinken, huishouden, totaal mandje, eventueel statiegeld en herkenbare bezorgkosten worden afzonderlijk getoond; onbekende kosten blijven onbekend. Het mandjetotaal kan handmatige producten bevatten. Goedkoopste passende verpakkingen worden gekozen. Bij budgetoverschrijding probeert de server maximaal twee goedkopere gerechtwissels met al geprijsde verpakkingen en behoud van voedingsgrenzen. Iedere wissel krijgt een nieuwe live controle. Onvolledige of te dure matches stoppen zichtbaar bij `budget_review`, zonder het mandje automatisch te wijzigen. €60 is dus een gecontroleerde grens, geen verkrijgbaarheidsgarantie.
+Everything else is dropped and logged on the cycle. Without a key, the curated recipe set is used.
 
-Mandjesynchronisatie telt bestaande aantallen mee en verwijdert uitsluitend aantoonbaar door de app toegevoegde aantallen. Bij onverklaarde handmatige veranderingen vervallen verwijderrechten voor die regels. Een nieuwe poging leest eerst het actuele mandje. Een gerechtwissel verandert slechts dat gerecht en zijn portie; gedeelde ingrediënten en overige maaltijden blijven bestaan. Een avondslot wordt voorgesteld. Zonder avondslot toont de app alternatieven en kiest niets stilzwijgend. Alleen de aparte goedkeuringsroute met `confirm:true` kan na gebruikerskeuze een beschikbaar slot vastzetten. Het volledige dagmenu start de ochtend **na** de avondbezorging; tot die tijd zijn eigen voorraad of bevestigde diepvriesporties nodig. Bestelling en betaling worden nooit door de planner uitgevoerd. `PICNIC_CHECKOUT_ENABLED` blijft uit.
+## Database
 
-## Validatie
+`drizzle/0003_food_planner_runs.sql` adds `project73_planning_runs` (run log + idempotency).
+All other planner state (cycles, inventory, questions, freezer, history, taste, signals,
+imported order ids) lives in the existing user-data payload (schema v15) and merges with the
+existing conflict handling. Data saved by the earlier, parallel Codex planner under the same
+key loads safely: its stock observations and frozen portions are converted, everything else
+is rebuilt.
 
-Vitest controleert kalendergrenzen, Amsterdam-datum, profiel zonder fictieve metingen, volledig dagmenu, snelle avondgerechten, aparte huishoudelijke kosten, voorraadonzekerheid, drankenrotatie, batch/consumptie-idempotentie, één-gerechtvervanging, feedback, back-up/merge, persistente cycli, leases, mandjeherhaling, handmatige producten, bezorgdatumverschuiving en expliciete goedkeuring. Bestaande regressietests blijven van toepassing. Online onderzoek, de echte Picnic-sessie en gesloten-app uitvoering worden apart op productie geverifieerd; mocks bewijzen geen live uitvoering. Werkelijke prijzen en beschikbaarheid kunnen veranderen, en voedingswaarden blijven schattingen tot actuele etiket- en portiegegevens bekend zijn.
+## Tests
+
+- `src/lib/foodPlanner/acceptance.test.ts`: the acceptance scenarios from the brief (plan,
+  budget, household, variety, recent dishes, spices, uncertain stock, mealprep/freezer,
+  replace, feedback, delivery, scheduling, discovery sources).
+- `worker/project73/plannerRun.test.ts`: the server pipeline against SQLite D1 and the
+  mock Picnic adapter (first cycle, no double plan/cart, every 3 days without backfill,
+  order history booked once, user removals, manual products protected, delivery approval,
+  no checkout/payment, live mode without a connection, cron over several users).
+- `worker/project73/plannerMcp.test.ts`: the scheduled Sites tools (identity required, plans once).
+
+## Assumptions
+
+- Prices in tests and demo mode are demo prices. With real Picnic prices the €60 budget
+  may be tighter or looser. The first cycle buys more stock (eggs, bread, tins, sauces), so it
+  is usually the most expensive one.
+- Only deliveries from the last 21 days are booked into the stock.
+- Opened packages that are left over count as stock for following cycles.
+
+## Limitations
+
+- Background runs need either Cron Triggers on the host or a scheduled Sites task using
+  `/mcp`. Without either, planning happens on the first app open on the cycle day.
+- picnic-api is unofficial; endpoints can change. No endpoints were invented: only methods
+  that picnic-api exposes are used.
+- A real cart needs a connected Picnic account (login + SMS 2FA) in the deployed app.

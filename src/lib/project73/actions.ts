@@ -3,13 +3,9 @@ import type { AppData, FoodLogEntry, MealType, UserProfile } from '../../types/m
 import type { MealPlan, MealSlot, MetabolicSettings, PantryItem, PlannedMeal, PlanningPreferences, Recipe, ShoppingStatusSummary } from '../../types/project73';
 import type { ShoppingItem, ShoppingPlan } from '../../types/shopping';
 import { detectedTimezone, nutritionTargetFromProfile, upsertTargetSnapshot } from '../nutritionEvaluation';
-import { generateMealPlan, rebalancePlan, regenerateDay, replaceMeal, updateMeal } from './mealPlanner';
+import { generateMealPlan, regenerateDay, replaceMeal, updateMeal } from './mealPlanner';
 import { scaleTotals } from './recipeMath';
-import { activePlan, calibrationStatus, findMeal, mealDetails, plannerContext, targetRecommendation } from './selectors';
-import { addDays } from './weightTrend';
-import { toDateKey } from '../date';
-import { recordMealMemory, recordFreezerAction } from '../foodPlanner/model';
-import { scaleRecipe } from './recipeMath';
+import { findMeal, mealDetails, plannerContext, targetRecommendation } from './selectors';
 
 type Transform = (data: AppData) => AppData;
 
@@ -24,7 +20,7 @@ function randomSeed() {
 }
 
 function withPlan(data: AppData, plan: MealPlan): AppData {
-  return { ...data, shoppingStatus: null, mealPlans: data.mealPlans.map((item) => item.id === plan.id ? plan : item) };
+  return { ...data, mealPlans: data.mealPlans.map((item) => item.id === plan.id ? plan : item) };
 }
 
 /** Writes profile targets (and the dated target snapshot) when they differ from the current ones. */
@@ -40,8 +36,7 @@ export function applyTargetsToProfile(data: AppData, targets: { kcal: number; pr
 export function recalculateTargets(today: string): Transform {
   return (data) => {
     const recommendation = targetRecommendation(data, today);
-    const next = applyTargetsToProfile(data, recommendation.active, today);
-    return next === data ? data : refreshFuturePortions(next, today);
+    return applyTargetsToProfile(data, recommendation.active, today);
   };
 }
 
@@ -66,56 +61,7 @@ export function dismissUpgradeNotice(): Transform {
 }
 
 export function updatePlanningPreferences(changes: Partial<PlanningPreferences>): Transform {
-  return (data) => {
-    const next: AppData = { ...data, planningPreferences: { ...data.planningPreferences, ...changes, version: 1 } };
-    const relevant = Object.keys(changes).some((key) => !['theme', 'preferredFoods', 'autoPlan'].includes(key));
-    if (!relevant) return next;
-    const today = toDateKey();
-    return next.planningPreferences.autoPlan && activePlan(next) ? createPlan(today, next.planningPreferences.horizonDays, today)(next) : { ...next, shoppingStatus: null };
-  };
-}
-
-export function refreshFuturePortions(data: AppData, today: string): AppData {
-  const next = { ...data, shoppingStatus: null };
-  if (!data.planningPreferences.autoPlan) return next;
-  const context = plannerContext(data, today);
-  return { ...next, mealPlans: data.mealPlans.map((plan) => plan.status === 'active' && plan.meals.some((meal) => meal.date >= today) ? rebalancePlan(plan, context, today) : plan) };
-}
-
-export function applyCalibration(today: string): Transform {
-  return (data) => {
-    const proposal = calibrationStatus(data, today).proposal;
-    return proposal ? updateMetabolicSettings({ overrides: { ...data.metabolicSettings.overrides, kcal: proposal.nextKcal } }, today)(data) : data;
-  };
-}
-
-export function synchronizeNutritionChange(previous: AppData, next: AppData, today: string): AppData {
-  if (next === previous) return next;
-  if (next.measurements !== previous.measurements) next = recalculateTargets(today)(next);
-  if (next.verifiedNutrition !== previous.verifiedNutrition) next = refreshFuturePortions(next, today);
-  if (next.pantry !== previous.pantry) next = { ...next, shoppingStatus: null };
-  if (next.foodPlanner.settings.enabled && next.mealPlans !== previous.mealPlans) {
-    const oldMeals = new Map(previous.mealPlans.flatMap((plan) => plan.meals).map((meal) => [meal.id, meal]));
-    for (const plan of next.mealPlans) {
-      for (const meal of plan.meals) {
-        if (meal.status !== 'eaten' || oldMeals.get(meal.id)?.status === 'eaten') continue;
-        if (meal.freezerMealId) { next = recordFreezerAction(next, meal.freezerMealId, 'used', meal.servings, today, `meal-consumed:${meal.id}`); continue; }
-        const recipe = [...plannerContext(next, today).recipes].find((item) => item.id === meal.recipeId);
-        if (!recipe || next.foodPlanner.inventoryEvents.some((event) => event.id === `meal-consumed:${meal.id}`)) continue;
-        const amounts = new Map(scaleRecipe(recipe, meal.servings * (meal.eatenFactor ?? 1), getIngredient).map((item) => [item.ingredient.id, item.amount]));
-        next = { ...next, foodPlanner: { ...next.foodPlanner, inventory: next.foodPlanner.inventory.map((item) => { const used = amounts.get(item.ingredientId); if (!used || item.amount === null) return item; const amount = Math.max(0, item.amount - used); return { ...item, amount, status: amount === 0 ? 'empty' : item.status, updatedAt: nowIso() }; }), inventoryEvents: [...next.foodPlanner.inventoryEvents, { id: `meal-consumed:${meal.id}`, ingredientId: `meal:${meal.id}`, at: nowIso(), kind: 'consume', amount: meal.servings, unit: 'piece' }] } };
-      }
-      next = recordMealMemory(next, plan);
-    }
-  }
-  return next;
-}
-
-export function ensureAutomaticPlan(today: string): Transform {
-  return (data) => {
-    const plan = activePlan(data);
-    return data.planningPreferences.autoPlan && plan && addDays(plan.startDate, plan.days) <= today ? createPlan(today, data.planningPreferences.horizonDays, today)(data) : data;
-  };
+  return (data) => ({ ...data, planningPreferences: { ...data.planningPreferences, ...changes, version: 1 } });
 }
 
 /**
@@ -137,7 +83,6 @@ export function createPlan(startDate: string, days: number, today: string, seed 
           : item),
         plan,
       ].slice(-40),
-      shoppingStatus: null,
     };
   };
 }

@@ -2,7 +2,6 @@ import { createInitialData } from '../data/initialData';
 import { migrateAppData } from './appDataMigration';
 import { mergeAppData, summarizeAppData, validateAppData, type DataSummary } from './appDataIntegrity';
 import type { AppData, FoodItem } from '../types/models';
-import type { Project73Data } from '../types/project73';
 
 export const BACKUP_SCHEMA_VERSION = 1;
 
@@ -38,7 +37,6 @@ export interface Project75Backup {
   coachRecommendations?: AppData['coachRecommendations'];
   planChanges?: AppData['planChanges'];
   productEvents?: AppData['productEvents'];
-  planning?: Project73Data;
 }
 
 export interface BackupPreview extends DataSummary {
@@ -89,7 +87,6 @@ export function createBackup(data: AppData, now = new Date().toISOString()): Pro
     coachRecommendations: data.coachRecommendations,
     planChanges: data.planChanges,
     productEvents: data.productEvents,
-    planning: { metabolicSettings: data.metabolicSettings, planningPreferences: data.planningPreferences, mealPlans: data.mealPlans, customRecipes: data.customRecipes, pantry: data.pantry, verifiedNutrition: data.verifiedNutrition, favoriteRecipeIds: data.favoriteRecipeIds, shoppingStatus: data.shoppingStatus, upgradeNotice: data.upgradeNotice, foodPlanner: data.foodPlanner },
   };
 }
 
@@ -97,7 +94,6 @@ export function backupToAppData(backup: Project75Backup): AppData {
   const initial = createInitialData();
   return migrateAppData({
     ...initial,
-    ...backup.planning,
     version: backup.appDataVersion,
     profile: backup.profile,
     nutritionSettings: backup.settings.nutritionSettings,

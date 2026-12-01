@@ -27,7 +27,7 @@ export function createInitialData(): AppData {
     trainingTemplate: 'three-day-full-body',
   };
   return {
-    version: 13,
+    version: 15,
     profile,
     foodLog: [],
     nutritionTargetHistory: [nutritionTargetFromProfile(profile, today, detectedTimezone())],
@@ -50,7 +50,7 @@ export function createInitialData(): AppData {
     progressionPlans: [],
     exerciseRestPreferences: {},
     activeGoal: {
-      id: 'active-goal', name: 'Project 75', startingWeightKg: null, targetWeightKg: 75,
+      id: 'active-goal', name: 'Project 73', startingWeightKg: null, targetWeightKg: 75,
       targetRangeKg: [74.5, 75.5], phase: 'fat_loss', startDate: today, status: 'active',
       desiredLossRateMinPct: .3, desiredLossRateMaxPct: .8,
     },

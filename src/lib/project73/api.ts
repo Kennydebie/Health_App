@@ -1,6 +1,7 @@
 import type { CartDiff, CartSnapshot, DeliverySlotView, IngredientRequirement, ShoppingPlan } from '../../types/shopping';
 import type { Allergen } from '../../types/project73';
 import type { AssistantReply } from './assistantIntents';
+import type { AppData } from '../../types/models';
 
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status: number, public payload: Record<string, unknown> = {}) {
@@ -87,7 +88,18 @@ export interface OrderAttemptView {
   updatedAt: string;
 }
 
+export interface PlannerResult {
+  outcome: 'created' | 'skipped_duplicate' | 'skipped_not_due' | 'failed';
+  message: string;
+  cycleStart: string | null;
+  code: string | null;
+  snapshot: { data: AppData | null; revision: number; updatedAt: string | null } | null;
+}
+
 export const api = {
+  plannerRun: (trigger: 'manual' | 'app_open') => request<PlannerResult>('POST', '/api/planner/run', { trigger }),
+  plannerCart: (cycleId: string) => request<PlannerResult>('POST', '/api/planner/cart', { cycleId }),
+  plannerDelivery: (cycleId: string, slotId: string) => request<PlannerResult>('POST', '/api/planner/delivery', { cycleId, slotId }),
   picnicStatus: () => request<PicnicStatus>('GET', '/api/picnic/status'),
   login: (email: string, password: string) => request<{ status: 'connected' | 'pending_2fa' }>('POST', '/api/picnic/login', { email, password }),
   resend2fa: () => request<{ status: string }>('POST', '/api/picnic/2fa/send', {}),
@@ -95,7 +107,7 @@ export const api = {
   testConnection: () => request<{ ok: boolean; source: string; cartItems: number }>('POST', '/api/picnic/test', {}),
   disconnect: () => request<{ status: string }>('POST', '/api/picnic/disconnect', {}),
   setCheckoutEnabled: (checkoutEnabled: boolean) => request<{ checkoutEnabled: boolean; serverEnabled: boolean }>('POST', '/api/picnic/checkout-settings', { checkoutEnabled }),
-  prepareShopping: (input: { mealPlanId: string; sourceFingerprint: string; fromDate: string; requirements: IngredientRequirement[]; mode: 'balanced' | 'cheapest'; staplesAtHome: boolean; allergens: Allergen[]; budgetCents: number | null; demo: boolean }) =>
+  prepareShopping: (input: { mealPlanId: string; requirements: IngredientRequirement[]; mode: 'balanced' | 'cheapest'; staplesAtHome: boolean; allergens: Allergen[]; budgetCents: number | null; demo: boolean }) =>
     request<{ plan: ShoppingPlan }>('POST', '/api/shopping/prepare', input),
   latestShoppingPlan: () => request<{ plan: ShoppingPlan | null }>('GET', '/api/shopping/latest'),
   updateShoppingItem: (planId: string, change: { action: 'select'; ingredientId: string; productId: string; count: number } | { action: 'remove' | 'restore'; ingredientId: string }) =>

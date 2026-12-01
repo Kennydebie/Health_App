@@ -1,5 +1,7 @@
 import { getIngredient } from '../../src/data/project73/ingredients';
-import type { CartSnapshot, DeliverySlotView, ProductCandidate, ProductDetails } from '../../src/types/shopping';
+import { plannerIngredients } from '../../src/data/foodPlanner/catalog';
+import type { Ingredient } from '../../src/types/project73';
+import type { CartSnapshot, CompletedPurchase, DeliverySlotView, ProductCandidate, ProductDetails } from '../../src/types/shopping';
 import { normalizeText } from '../../src/lib/project73/grocery';
 import { PicnicIntegrationError, type PicnicAdapter } from './picnicAdapter';
 
@@ -9,10 +11,6 @@ import { PicnicIntegrationError, type PicnicAdapter } from './picnicAdapter';
  * Decoy products (smoked chicken, flavoured skyr, …) exercise the matching filters.
  */
 const DEMO_PRODUCTS: Array<[ingredientId: string | null, name: string, unitQuantity: string, priceCents: number, unavailable?: boolean]> = [
-  ['steak', 'Biefstuk', '200 gram', 599], ['citroen', 'Citroenen', '3 stuks', 149],
-  ['dragon', 'Dragon', '15 gram', 149], ['komijn', 'Komijn', '40 gram', 149], ['paprikapoeder', 'Paprikapoeder', '40 gram', 129], ['oregano', 'Oregano', '15 gram', 129], ['chilipoeder', 'Chilipoeder', '40 gram', 129], ['harissa', 'Harissa', '70 gram', 179],
-  ['drink-coke-zero', 'Coca-Cola Zero', '1,5 liter', 249], ['drink-sparkling', 'Bruiswater citroen zonder suiker', '1 liter', 89], ['drink-iced-tea-zero', 'Ice tea zero', '1 liter', 119], ['drink-flavoured-water', 'Water met smaak zonder suiker', '1 liter', 99], ['drink-tonic-zero', 'Tonic zero', '1 liter', 109],
-  ['household-toilet-paper', 'Toiletpapier', '6 stuks', 399], ['household-detergent', 'Wasmiddel', '1 liter', 599],
   ['kipfilet', 'Kipfilet', '300 gram', 449], ['kipfilet', 'Kipfilet', '500 gram', 699], ['kipfilet', 'Kipfilet', '1 kg', 1249], [null, 'Gerookte kipfilet', '150 gram', 299],
   ['zalmfilet', 'Zalmfilet', '2 x 125 gram', 649], ['zalmfilet', 'Zalmfilet diepvries', '4 x 100 gram', 899], [null, 'Gerookte zalm', '100 gram', 349],
   ['rundergehakt', 'Mager rundergehakt', '300 gram', 429], ['rundergehakt', 'Mager rundergehakt', '500 gram', 649], [null, 'Half-om-half gehakt', '500 gram', 449],
@@ -54,12 +52,27 @@ const DEMO_PRODUCTS: Array<[ingredientId: string | null, name: string, unitQuant
   ['sojasaus', 'Sojasaus', '250 ml', 199],
   ['kruiden', 'Italiaanse kruiden', '20 gram', 129],
   ['knoflook', 'Knoflook', '3 stuks', 99],
-  ['zilvervliesrijst', 'Zilvervliesrijst', '1 kg', 179], ['peer', 'Peren', '4 stuks', 199],
-  ['wortel', 'Wortelen', '1 kg', 119], ['linzen', 'Linzen in blik', '400 gram', 89],
-  ['kikkererwten', 'Kikkererwten', '400 gram', 89], ['tofu', 'Tofu naturel', '375 gram', 199],
-  ['ongezouten_noten', 'Ongezouten gemengde noten', '200 gram', 249], ['pindakaas', 'Pindakaas 100% pinda', '350 gram', 199],
-  ['pure_chocolade', 'Pure chocolade 70%', '100 gram', 149],
 ];
+
+/** Demo package and price for the food-planner ingredients (illustrative, labelled "Demo"). */
+function demoPackage(ingredient: Ingredient): [unitQuantity: string, priceCents: number] {
+  if (ingredient.countAsPackages) return ['1 stuk', 299];
+  if (ingredient.category === 'dranken') return ingredient.unit === 'ml' ? ['1,5 liter', 179] : ['20 stuks', 219];
+  if (ingredient.unit === 'piece') return ['6 stuks', 229];
+  if (ingredient.staple) return ingredient.unit === 'ml' ? ['250 ml', 249] : ['35 gram', 139];
+  if (ingredient.unit === 'ml') return ['500 ml', 189];
+  const byCategory: Partial<Record<Ingredient['category'], [string, number]>> = {
+    vlees_vis: ['300 gram', 599], zuivel: ['200 gram', 229], groente: ['400 gram', 179], fruit: ['400 gram', 229], houdbaar: ['500 gram', 169], diepvries: ['400 gram', 399], brood_granen: ['400 gram', 219], smeersels: ['200 gram', 219],
+  };
+  return byCategory[ingredient.category] ?? ['300 gram', 199];
+}
+
+const covered = new Set(DEMO_PRODUCTS.map(([ingredientId]) => ingredientId));
+for (const ingredient of plannerIngredients) {
+  if (covered.has(ingredient.id)) continue;
+  const [unitQuantity, priceCents] = demoPackage(ingredient);
+  DEMO_PRODUCTS.push([ingredient.id, ingredient.name.replace(/\s*\(.*\)$/, ''), unitQuantity, priceCents]);
+}
 
 const catalog: Array<ProductCandidate & { ingredientId: string | null }> = DEMO_PRODUCTS.map(([ingredientId, name, unitQuantity, priceCents, unavailable], index) => ({
   productId: `demo_${index.toString().padStart(3, '0')}`,
@@ -80,13 +93,13 @@ const catalog: Array<ProductCandidate & { ingredientId: string | null }> = DEMO_
 
 const ALLERGEN_NAMES: Record<string, string> = { gluten: 'Gluten', lactose: 'Lactose', melk: 'Melk', ei: 'Ei', vis: 'Vis', soja: 'Soja', sesam: 'Sesam' };
 
-interface MockState { cart: Map<string, number>; mts: number; selectedSlotId: string | null }
+interface MockState { cart: Map<string, number>; mts: number; selectedSlotId: string | null; purchases: CompletedPurchase[] }
 const states = new Map<string, MockState>();
 
 function stateFor(userId: string): MockState {
   const existing = states.get(userId);
   if (existing) return existing;
-  const created: MockState = { cart: new Map(), mts: 1, selectedSlotId: null };
+  const created: MockState = { cart: new Map(), mts: 1, selectedSlotId: null, purchases: [] };
   states.set(userId, created);
   return created;
 }
@@ -172,6 +185,9 @@ export function createMockAdapter(userId: string): PicnicAdapter {
       if (!demoSlots(null).some((slot) => slot.slotId === slotId && slot.isAvailable)) throw new PicnicIntegrationError('not_found', 'Tijdvak niet beschikbaar.');
       state.selectedSlotId = slotId;
     },
+    async readCompletedPurchases() {
+      return state.purchases.map((purchase) => ({ ...purchase, lines: purchase.lines.map((line) => ({ ...line })) }));
+    },
     async startCheckout() {
       throw new PicnicIntegrationError('unavailable', 'Afrekenen kan niet in demo-modus.');
     },
@@ -193,6 +209,18 @@ export function createMockAdapter(userId: string): PicnicAdapter {
 /** Seeds the demo cart with an unrelated item, used by tests to prove it is never removed. */
 export function seedMockCart(userId: string, productId: string, count: number) {
   stateFor(userId).cart.set(productId, count);
+}
+
+/** Test helper: the demo cart is ordered and delivered, so it shows up in the order history. */
+export function deliverMockCart(userId: string, deliveredAt: string) {
+  const state = stateFor(userId);
+  const lines = [...state.cart].map(([productId, count]) => {
+    const product = catalog.find((item) => item.productId === productId);
+    return { productId, name: product?.name ?? productId, count, unitQuantity: product?.unitQuantity ?? '' };
+  });
+  state.purchases.unshift({ id: `demo_order_${state.purchases.length + 1}`, deliveryId: `demo_delivery_${state.purchases.length + 1}`, deliveredAt, lines });
+  state.cart.clear();
+  state.selectedSlotId = null;
 }
 
 export const DEMO_CATALOG_SIZE = catalog.length;

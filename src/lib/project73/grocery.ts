@@ -13,9 +13,11 @@ export function consolidateRequirements(plan: MealPlan, recipes: Map<string, Rec
   const byIngredient = new Map<string, IngredientRequirement>();
   for (const meal of plan.meals) {
     if (meal.status !== 'planned' || meal.date < options.fromDate) continue;
+    // Frozen portions need no groceries; extra mealprep portions are bought with the meal.
+    if (meal.fromFreezerId) continue;
     const recipe = recipes.get(meal.recipeId);
     if (!recipe) continue;
-    for (const item of scaleRecipe(recipe, meal.servings, lookup)) {
+    for (const item of scaleRecipe(recipe, meal.servings + (meal.extraServings ?? 0), lookup)) {
       if (item.optional) continue;
       const existing = byIngredient.get(item.ingredient.id) ?? {
         ingredientId: item.ingredient.id,
@@ -84,10 +86,20 @@ export function conflictingAllergens(details: Pick<ProductDetails, 'allergensCon
   return avoid.filter((allergen) => ALLERGEN_WORDS[allergen].some((word) => termMatches(listed, word)));
 }
 
+/**
+ * Reject terms also match inside Dutch compound words ("poeder" rejects "paprikapoeder", "water"
+ * rejects "bruiswater"). Short terms (3 letters or fewer) keep the normal word match.
+ */
+export function rejectTermMatches(name: string, term: string) {
+  const normalizedTerm = normalizeText(term);
+  if (normalizedTerm.length <= 3) return termMatches(name, term);
+  if (normalizedTerm.includes(' ') || /[^a-z0-9]/.test(normalizedTerm)) return normalizeText(name).includes(normalizedTerm);
+  return tokens(name).some((token) => token.includes(normalizedTerm));
+}
+
 export function isAcceptableProduct(ingredient: Ingredient, product: Pick<ProductCandidate, 'name' | 'brand'>) {
   const name = `${product.name}`;
-  if (ingredient.rejectAny?.some((term) => termMatches(name, term))) return false;
-  if (ingredient.requiredMatchAll?.some((term) => !termMatches(name, term))) return false;
+  if (ingredient.rejectAny?.some((term) => rejectTermMatches(name, term))) return false;
   if (ingredient.matchAny?.length && !ingredient.matchAny.some((term) => termMatches(name, term))) return false;
   return true;
 }
@@ -181,7 +193,6 @@ export interface ShoppingItemInput {
 
 export function buildShoppingItem({ requirement, ingredient, candidates, staplesAtHome, mode, details }: ShoppingItemInput): ShoppingItem {
   const base: ShoppingItem = {
-    category: requirement.category ?? 'food',
     ingredientId: requirement.ingredientId,
     name: requirement.name,
     unit: requirement.unit,
@@ -240,8 +251,6 @@ export function shoppingTotals(items: ShoppingItem[]): ShoppingTotals {
     packageCount: active.reduce((sum, item) => sum + item.lines.reduce((lineSum, line) => lineSum + line.count, 0), 0),
     unavailableCount: items.filter((item) => item.status === 'unavailable').length,
     noMatchCount: items.filter((item) => item.status === 'no_match' || item.status === 'search_failed').length,
-    foodDrinkCostCents: active.filter((item) => item.category !== 'household').reduce((sum, item) => sum + item.costCents, 0),
-    householdCostCents: active.filter((item) => item.category === 'household').reduce((sum, item) => sum + item.costCents, 0),
   };
 }
 

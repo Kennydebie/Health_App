@@ -1,12 +1,11 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { Bot, ChefHat, KeyRound, Link2, LogOut, PlugZap, RefreshCw, Trash2 } from 'lucide-react';
+import { Bot, KeyRound, Link2, LogOut, PlugZap, RefreshCw, Trash2 } from 'lucide-react';
 import type { AppController } from '../../state/useAppData';
 import type { ShoppingController } from '../../state/useShopping';
 import { PageSkeleton } from '../../components/Visuals';
 import { toDateKey } from '../../lib/date';
 import { ingredients } from '../../data/project73/ingredients';
-import { acceptSuggestedTargets, createPlan, updateMetabolicSettings, updatePlanningPreferences, updateProfileAndRecalculate, upsertPantryItem } from '../../lib/project73/actions';
-import { weeklyCheckIn } from '../../lib/project73/checkIn';
+import { acceptSuggestedTargets, updateMetabolicSettings, updatePlanningPreferences, updateProfileAndRecalculate, upsertPantryItem } from '../../lib/project73/actions';
 import { targetRecommendation, currentWeightKg } from '../../lib/project73/selectors';
 import { ACTIVITY_LEVELS } from '../../lib/project73/metabolism';
 import { api, friendlyError } from '../../lib/project73/api';
@@ -14,7 +13,6 @@ import { kg, longDate, nlNumber } from '../../lib/project73/format';
 import { LOCAL_DATA_KEY, LOCAL_MIGRATION_BACKUP_KEY, LOCAL_MIGRATION_VERIFIED_KEY } from '../../repository/project75Repository';
 import type { Allergen, DietTag, PlanningPreferences } from '../../types/project73';
 import { Notice, Spinner, Stat } from './ui';
-import { PlanningGuide } from './PlanningGuide';
 
 const ProfilePage = lazy(() => import('../ProfilePage').then((module) => ({ default: module.ProfilePage })));
 
@@ -51,7 +49,7 @@ function NumberFieldInner({ label, value, onCommit, min, max, step = 1, suffix, 
     if (Number.isFinite(parsed) && parsed >= min && parsed <= max) onCommit(Math.round(parsed / step) * step);
     else setText(value == null ? '' : String(value).replace('.', ','));
   };
-  return <label className="p73-field">{label}{suffix ? <small> ({suffix})</small> : null}<input inputMode="decimal" value={text} placeholder={placeholder} onChange={(event) => setText(event.target.value)} onBlur={commit} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} /></label>;
+  return <label className="p73-field">{label}{suffix ? <small> ({suffix})</small> : null}<input inputMode="decimal" value={text} placeholder={placeholder} onChange={(event) => setText(event.target.value)} onBlur={commit} onKeyDown={(event) => { if (event.key === 'Enter') commit(); }} /></label>;
 }
 
 function ProfileTab({ controller }: { controller: AppController }) {
@@ -60,9 +58,6 @@ function ProfileTab({ controller }: { controller: AppController }) {
   const recommendation = useMemo(() => targetRecommendation(data, today), [data, today]);
   const settings = data.metabolicSettings;
   const weight = currentWeightKg(data);
-  const hasWeighing = data.measurements.some((measurement) => !measurement.isDemo && measurement.weightKg != null);
-  const checkIn = weeklyCheckIn(data, today);
-  const [planCreated, setPlanCreated] = useState(false);
   const overrides = settings.overrides;
   const hasOverride = Object.values(overrides).some((value) => value != null);
   const setOverride = (key: keyof typeof overrides, value: number | null) => controller.apply(updateMetabolicSettings({ overrides: { ...overrides, [key]: value } }, today));
@@ -75,8 +70,7 @@ function ProfileTab({ controller }: { controller: AppController }) {
           <NumberField label="Leeftijd" value={data.profile.age} min={18} max={100} onCommit={(value) => value && controller.apply(updateProfileAndRecalculate({ age: value }, today))} />
           <label className="p73-field">Geslacht (voor berekening)<select value={data.profile.sex} onChange={(event) => controller.apply(updateProfileAndRecalculate({ sex: event.target.value as 'male' | 'female' }, today))}><option value="male">Man</option><option value="female">Vrouw</option></select></label>
           <NumberField label="Lengte" suffix="cm" value={data.profile.heightCm} min={120} max={230} onCommit={(value) => value && controller.apply(updateProfileAndRecalculate({ heightCm: value }, today))} />
-          <NumberField label="Invoergewicht" suffix="kg, vóór je eerste weging" step={0.1} value={settings.baselineWeightKg} min={30} max={300} onCommit={(value) => value && controller.apply(updateMetabolicSettings({ baselineWeightKg: value }, today))} />
-          <div className="stat"><small>{hasWeighing ? 'Huidig gewicht (trend)' : 'Rekengewicht'}</small><strong>{kg(weight)}</strong><em>{hasWeighing ? 'je wegingen bepalen het rekengewicht' : 'gebaseerd op je invoergewicht'}</em></div>
+          <div className="stat"><small>Huidig gewicht (trend)</small><strong>{kg(weight)}</strong><em>wijzig via een weging</em></div>
           <NumberField label="Streefgewicht" suffix="kg" step={0.5} value={data.profile.goalWeightKg} min={40} max={200} onCommit={(value) => value && controller.apply((current) => updateProfileAndRecalculate({ goalWeightKg: value }, today)({ ...current, activeGoal: { ...current.activeGoal, targetWeightKg: value, targetRangeKg: [value - 0.5, value + 0.5] } }))} />
           <NumberField label="Tussendoel" suffix="kg" step={0.5} value={settings.previousGoalWeightKg} min={40} max={200} onCommit={(value) => controller.apply(updateMetabolicSettings({ previousGoalWeightKg: value }, today))} placeholder="geen" />
           <NumberField label="Gewenste termijn" suffix="maanden" value={settings.timeframeMonths} min={1} max={36} onCommit={(value) => value && controller.apply(updateMetabolicSettings({ timeframeMonths: value }, today))} />
@@ -93,29 +87,12 @@ function ProfileTab({ controller }: { controller: AppController }) {
           <Stat label="Volgens je termijn" value={recommendation.forecasts.timeframe.date ? longDate(recommendation.forecasts.timeframe.date) : '—'} hint={`${nlNumber(recommendation.forecasts.timeframe.kgPerWeek, 2)} kg per week`} />
           <Stat label="Volgens je caloriedoel" value={recommendation.forecasts.target.date ? longDate(recommendation.forecasts.target.date) : '—'} hint={`${nlNumber(recommendation.expectedKgPerWeek, 2)} kg per week`} />
         </div>
-        <p className="muted small" style={{ margin: '10px 0 0' }}>{settings.pace === 'target' ? 'De berekening richt zich op ongeveer 0,25–0,5 kg per week, voor zover dat past binnen je dagdoelen. Je doeldatum blijft een schatting.' : 'Je termijn geeft richting aan de berekening. De app bewaakt ook het tempo en laat het zien als je termijn niet bij de dagdoelen past.'}</p>
-        <hr className="p73-divider" />
-        <h3>Je wekelijkse weging</h3>
-        <div className="p73-fields" style={{ marginTop: 12 }}>
-          <label className="p73-field">Vaste weegdag<select value={settings.weighInWeekday} onChange={(event) => controller.apply(updateMetabolicSettings({ weighInWeekday: Number(event.target.value) }, today))}>{['Zondag', 'Maandag', 'Dinsdag', 'Woensdag', 'Donderdag', 'Vrijdag', 'Zaterdag'].map((label, weekday) => <option key={weekday} value={weekday}>{label}</option>)}</select></label>
-          <div className="stat"><small>Volgende weging</small><strong>{longDate(checkIn.nextDate)}</strong><em>zichtbaar op je dashboard</em></div>
-        </div>
-        <p className="muted small">Eén keer per week onder vergelijkbare omstandigheden is genoeg: ’s ochtends, na het toilet en vóór ontbijt.</p>
-        <label className="switch"><span>Voorstellen op basis van mijn voortgang<p>Na genoeg wekelijkse metingen en voedingsregistraties stelt de app zo nodig een kleine wijziging voor. Jij past die toe.</p></span><input type="checkbox" checked={settings.calibrationEnabled} onChange={(event) => controller.apply(updateMetabolicSettings({ calibrationEnabled: event.target.checked }, today))} /></label>
-        <div className="p73-setup-action">
-          <h3>Klaar voor de eerste drie dagen?</h3>
-          <p>Gebruik de berekende dagdoelen en maak een plan. Hiermee vervang je handmatige dagdoelen; gegeten en vastgezette maaltijden blijven staan.</p>
-          <button type="button" className="p73-btn primary" onClick={() => {
-            controller.apply((current) => createPlan(today, 3, today)(acceptSuggestedTargets(today)(current)));
-            setPlanCreated(true);
-          }}><ChefHat size={17} />Bereken en plan drie dagen</button>
-          {planCreated ? <p role="status">Je plan staat klaar bij Mijn voedingsplan.</p> : null}
-        </div>
+        <p className="muted small" style={{ margin: '10px 0 0' }}>{settings.pace === 'target' ? 'Je caloriedoel is gebaseerd op een gezond tempo binnen 0,25–0,5 kg per week. Daardoor ben je waarschijnlijk eerder dan je termijn op je doel.' : 'Je caloriedoel is afgestemd op je termijn. Dat is rustiger; je kunt altijd naar het gezonde tempo wisselen.'}</p>
       </article>
 
       <aside className="p73-span-5 p73-stack" style={{ gap: 18, alignContent: 'start' }}>
         <article className="p73-card">
-          <div className="p73-card-head"><div><h2>Je dagdoelen</h2><p>Een berekende startschatting. Laat een veld leeg om de suggestie te gebruiken.</p></div></div>
+          <div className="p73-card-head"><div><h2>Je dagdoelen</h2><p>Berekend, niet gegokt. Laat een veld leeg om de suggestie te gebruiken.</p></div></div>
           <div className="stat-row">
             <Stat label="Ruststofwisseling" value={`${nlNumber(recommendation.bmr)} kcal`} />
             <Stat label="Onderhoud (schatting)" value={`${nlNumber(recommendation.maintenanceRange[0])}–${nlNumber(recommendation.maintenanceRange[1])}`} hint="kcal per dag" />
@@ -134,10 +111,9 @@ function ProfileTab({ controller }: { controller: AppController }) {
         </article>
         <details className="p73-card">
           <summary style={{ cursor: 'pointer', fontWeight: 700 }}>Hoe is dit berekend?</summary>
-          <ul className="p73-explanation-list">{recommendation.assumptions.map((line) => <li key={line}>{line}</li>)}</ul>
-          <p className="muted small" style={{ marginTop: 10 }}>De onderhoudsrange laat de onzekerheid van de startschatting zien. Wekelijkse metingen helpen je later om het plan te beoordelen.</p>
+          <ul style={{ margin: '12px 0 0', paddingLeft: 18, color: 'var(--muted)', fontSize: 13.5, lineHeight: 1.6 }}>{recommendation.assumptions.map((line) => <li key={line}>{line}</li>)}</ul>
+          <p className="muted small" style={{ marginTop: 10 }}>Dit zijn schattingen, geen medische feiten. Heb je een medische aandoening of twijfel je, overleg dan met je huisarts of een diëtist.</p>
         </details>
-        <PlanningGuide />
       </aside>
     </div>
   );
@@ -156,18 +132,14 @@ function FoodTab({ controller }: { controller: AppController }) {
           <label className="p73-field">Standaard plannen voor<select value={prefs.horizonDays} onChange={(event) => set({ horizonDays: Number(event.target.value) })}>{[1, 2, 3, 4, 5, 6, 7].map((days) => <option key={days} value={days}>{days} {days === 1 ? 'dag' : 'dagen'}</option>)}</select></label>
           <label className="p73-field">Max. bereidingstijd<select value={prefs.maxPrepMinutes} onChange={(event) => set({ maxPrepMinutes: Number(event.target.value) })}>{[10, 15, 20, 30, 45].map((minutes) => <option key={minutes} value={minutes}>{minutes} minuten actief</option>)}</select></label>
           <label className="p73-field">Tussendoortjes per dag<select value={prefs.snacksPerDay} onChange={(event) => set({ snacksPerDay: Number(event.target.value) as 0 | 1 | 2 })}>{[0, 1, 2].map((count) => <option key={count} value={count}>{count}</option>)}</select></label>
-          <NumberField label="Boodschappenbudget per 3 dagen" suffix="€ aan verpakkingen" value={prefs.groceryBudgetEur} min={10} max={500} onCommit={(value) => value != null && set({ groceryBudgetEur: value, budgetPeriodDays: 3 })} />
-          <label className="p73-field">Dezelfde maaltijd pas na<select value={prefs.repeatWindowDays} onChange={(event) => set({ repeatWindowDays: Number(event.target.value) })}>{[4, 5, 6, 7].map((days) => <option key={days} value={days}>{days} dagen</option>)}</select></label>
+          <NumberField label="Boodschappenbudget per week" suffix="€" value={prefs.weeklyGroceryBudgetEur} min={10} max={500} onCommit={(value) => set({ weeklyGroceryBudgetEur: value })} placeholder="geen" />
           <label className="p73-field">Huishouden<select value={prefs.household} onChange={(event) => set({ household: Number(event.target.value) })}><option value={1}>1 persoon</option></select></label>
           <label className="p73-field">Weergave<select value={prefs.theme} onChange={(event) => set({ theme: event.target.value as PlanningPreferences['theme'] })}><option value="system">Zoals mijn apparaat</option><option value="light">Licht</option><option value="dark">Donker</option></select></label>
         </div>
         <div style={{ marginTop: 10 }}>
-          <label className="switch"><span>Plannen automatisch bijwerken<p>Bij gewijzigde invoer of dagdoelen worden toekomstige porties en plannen aangepast. Gegeten en vastgezette maaltijden blijven staan. Werk daarna je boodschappen opnieuw bij.</p></span><input type="checkbox" checked={prefs.autoPlan} onChange={(event) => set({ autoPlan: event.target.checked })} /></label>
-          <label className="switch"><span>Ruimte voor een klein genietmoment<p>Bijvoorbeeld wat chocolade bij kwark en fruit. Dit zit binnen je calorieën, als onderdeel van je plan.</p></span><input type="checkbox" checked={prefs.flexibleSnack} onChange={(event) => set({ flexibleSnack: event.target.checked })} /></label>
-          <label className="switch"><span>Restjes als uitzondering toestaan<p>Hiermee mag hetzelfde avondeten de volgende dag als lunch terugkomen, ook binnen je gekozen herhaaltermijn.</p></span><input type="checkbox" checked={prefs.allowLeftovers} onChange={(event) => set({ allowLeftovers: event.target.checked })} /></label>
+          <label className="switch"><span>Restjes inplannen<p>Kook ’s avonds een extra portie en eet die de volgende dag als lunch.</p></span><input type="checkbox" checked={prefs.allowLeftovers} onChange={(event) => set({ allowLeftovers: event.target.checked })} /></label>
           <label className="switch"><span>Basisvoorraad in huis<p>Olie, zout, peper, sojasaus, knoflook en gedroogde kruiden worden niet besteld.</p></span><input type="checkbox" checked={prefs.staplesAtHome} onChange={(event) => set({ staplesAtHome: event.target.checked })} /></label>
         </div>
-        <p className="muted small">Het budget geldt voor hele verpakkingen na aftrek van je voorraad. De planningsraming is indicatief; bij Picnic zie je de beschikbare producten en actuele prijzen.</p>
       </article>
       <article className="p73-card p73-span-6">
         <h2>Allergenen en dieet</h2>

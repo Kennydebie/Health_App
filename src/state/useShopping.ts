@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getIngredient } from '../data/project73/ingredients';
 import { api, ApiError, friendlyError, type CartPreview, type OrderAttemptView, type PicnicStatus, type SyncResult } from '../lib/project73/api';
 import { addSurplusToPantry, recordVerifiedNutrition, setShoppingStatus } from '../lib/project73/actions';
-import { activePlan } from '../lib/project73/selectors';
-import { shoppingBudgetCents, shoppingFingerprint, shoppingRequirements } from '../lib/project73/shoppingFingerprint';
+import { consolidateRequirements } from '../lib/project73/grocery';
+import { activePlan, recipeMapFor } from '../lib/project73/selectors';
 import { toDateKey } from '../lib/date';
 import type { DeliverySlotView, ShoppingPlan } from '../types/shopping';
 import type { ShoppingStatusSummary } from '../types/project73';
@@ -15,7 +16,7 @@ function newKey() {
 }
 
 export function useShopping(controller: AppController) {
-  const { data, apply, syncStatus, flushSync } = controller;
+  const { data, apply, syncStatus } = controller;
   const [status, setStatus] = useState<PicnicStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [plan, setPlan] = useState<ShoppingPlan | null>(null);
@@ -82,7 +83,7 @@ export function useShopping(controller: AppController) {
 
   const requirements = useMemo(() => {
     if (!mealPlan) return [];
-    return shoppingRequirements(data, mealPlan, toDateKey());
+    return consolidateRequirements(mealPlan, recipeMapFor(data), getIngredient, data.pantry, { fromDate: toDateKey(), staplesAtHome: data.planningPreferences.staplesAtHome });
   }, [mealPlan, data]);
 
   const prepare = useCallback(async (options: { demo?: boolean; mode?: 'balanced' | 'cheapest' } = {}) => {
@@ -90,31 +91,27 @@ export function useShopping(controller: AppController) {
       setError('Maak eerst een maaltijdplan.');
       return null;
     }
-    const result = await run('prepare', async () => {
-      if (!await flushSync()) throw new ApiError('account_not_synced', 'Je plan is nog niet veilig opgeslagen. Rond de accountimport af of probeer opnieuw zodra de verbinding terug is.', 409);
-      return api.prepareShopping({
+    const days = mealPlan.days;
+    const budget = data.planningPreferences.weeklyGroceryBudgetEur;
+    const result = await run('prepare', () => api.prepareShopping({
       mealPlanId: mealPlan.id,
-      sourceFingerprint: shoppingFingerprint(data, mealPlan, toDateKey()),
-      fromDate: toDateKey(),
       requirements,
-      mode: options.mode ?? plan?.mode ?? 'cheapest',
+      mode: options.mode ?? plan?.mode ?? 'balanced',
       staplesAtHome: data.planningPreferences.staplesAtHome,
       allergens: data.planningPreferences.allergens,
-      budgetCents: shoppingBudgetCents(data, mealPlan),
+      budgetCents: budget ? Math.round((budget * 100 * days) / 7) : null,
       demo: Boolean(options.demo),
-    }); });
+    }));
     if (result) {
       setPlan(result.plan);
       setPreview(null);
       setSyncResult(null);
       checkoutKey.current = newKey();
       recordSummary(result.plan);
+      apply(recordVerifiedNutrition(result.plan));
     }
     return result?.plan ?? null;
-  }, [mealPlan, requirements, data, plan?.mode, run, recordSummary, flushSync]);
-
-  const planIsCurrent = Boolean(plan && mealPlan && plan.fromDate === toDateKey() && plan.sourceFingerprint === shoppingFingerprint(data, mealPlan, plan.fromDate));
-  const canSync = planIsCurrent && Boolean(plan && (plan.budgetCents === null || plan.totals.costCents <= plan.budgetCents) && !plan.items.some((item) => ['unavailable', 'no_match', 'search_failed'].includes(item.status) || (item.status === 'matched' && (item.purchasedAmount < item.netAmount || item.lines.some((line) => line.product.priceCents <= 0)))));
+  }, [mealPlan, requirements, data.planningPreferences, plan?.mode, run, recordSummary, apply]);
 
   const updateItem = useCallback(async (change: Parameters<typeof api.updateShoppingItem>[1]) => {
     if (!plan) return;
@@ -129,19 +126,13 @@ export function useShopping(controller: AppController) {
 
   const loadPreview = useCallback(async () => {
     if (!plan) return;
-    const result = await run('preview', async () => {
-      if (!canSync || !await flushSync()) throw new ApiError('plan_stale', 'Vernieuw of voltooi je boodschappen en controleer je budget voordat je je mandje bijwerkt.', 409);
-      return api.cartPreview(plan.id, countExistingItems);
-    });
+    const result = await run('preview', () => api.cartPreview(plan.id, countExistingItems));
     if (result) setPreview(result);
-  }, [plan, countExistingItems, run, canSync, flushSync]);
+  }, [plan, countExistingItems, run]);
 
   const sync = useCallback(async () => {
     if (!plan || !preview) return;
-    const result = await run('sync', async () => {
-      if (!canSync || !await flushSync()) throw new ApiError('plan_stale', 'Je lijst is gewijzigd of nog niet compleet. Bekijk de boodschappen opnieuw.', 409);
-      return api.cartSync(plan.id, preview.idempotencyKey, preview.planVersion, countExistingItems);
-    });
+    const result = await run('sync', () => api.cartSync(plan.id, preview.idempotencyKey, preview.planVersion, countExistingItems));
     if (result) {
       setSyncResult(result);
       setPlan(result.plan);
@@ -149,7 +140,7 @@ export function useShopping(controller: AppController) {
       checkoutKey.current = newKey();
       recordSummary(result.plan, { cartSyncedAt: result.plan.cartSyncedAt ?? new Date().toISOString() });
     }
-  }, [plan, preview, countExistingItems, run, recordSummary, canSync, flushSync]);
+  }, [plan, preview, countExistingItems, run, recordSummary]);
 
   const loadSlots = useCallback(async () => {
     const result = await run('slots', () => api.slots(isDemo));
@@ -195,8 +186,7 @@ export function useShopping(controller: AppController) {
 
   return {
     status, statusError, refreshStatus, plan, setPlan, preview, syncResult, slots, attempt, busy, error, setError,
-    countExistingItems, setCountExistingItems, requirements, mealPlan, isDemo, signedOut, planIsCurrent, canSync,
-    applyProductLabels: () => { if (plan) apply(recordVerifiedNutrition(plan)); },
+    countExistingItems, setCountExistingItems, requirements, mealPlan, isDemo, signedOut,
     prepare, updateItem, loadPreview, sync, loadSlots, chooseSlot, startCheckout, pollAttempt, cancelAttempt, markHandoff, moveSurplusToPantry,
   };
 }

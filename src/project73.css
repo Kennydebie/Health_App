@@ -31,20 +31,6 @@
   --purple: #6a55b1;
   --shadow: 0 18px 50px rgba(25, 45, 35, .08);
 }
-
-.p73-weekly-check { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(220px, 1fr); gap: 24px; align-items: center; margin-bottom: 20px; }
-.p73-weekly-check.is-due { border-color: color-mix(in srgb, var(--accent) 48%, var(--line)); }
-.p73-weekly-check h2, .p73-calibration h2 { font-size: 1.25rem; }
-.p73-weekly-check p, .p73-calibration p, .p73-plan-contract p, .p73-evidence p { font-size: 1rem; line-height: 1.65; margin: 8px 0; }
-.p73-calibration, .p73-plan-contract, .p73-quality-warning, .p73-evidence { margin-bottom: 20px; }
-.p73-plan-contract { border-left: 3px solid var(--accent); }
-.p73-quality-warning { border-color: color-mix(in srgb, var(--warning) 55%, var(--line)); }
-.p73-quality-warning summary, .p73-evidence summary { cursor: pointer; font-size: 1rem; font-weight: 700; padding: 2px 0; }
-.p73-quality-warning li, .p73-evidence li { font-size: .95rem; line-height: 1.6; margin: 8px 0; }
-.p73-evidence a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
-.p73-setup-action { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 18px; }
-.p73-setup-action p { font-size: 1rem; line-height: 1.6; }
-@media (max-width: 760px) { .p73-weekly-check { grid-template-columns: 1fr; gap: 12px; } }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
     color-scheme: light;
@@ -81,7 +67,7 @@
 .sidebar nav button[data-page="progress"], .bottom-nav button[data-page="progress"] { --nav-accent: var(--blue); --nav-soft: var(--blue-soft); }
 .sidebar nav button[data-page="settings"], .bottom-nav button[data-page="settings"] { --nav-accent: var(--purple); --nav-soft: rgba(183, 164, 227, .13); }
 .sidebar nav button.active, .bottom-nav button.active { color: var(--nav-accent, var(--accent)); background: var(--nav-soft, var(--accent-soft)); }
-@media (max-width: 700px) { .bottom-nav { grid-template-columns: repeat(5, 1fr) !important; } .bottom-nav button { font-size: 10px !important; } }
+@media (max-width: 700px) { .bottom-nav { grid-template-columns: repeat(6, 1fr) !important; } .bottom-nav button { font-size: 9px !important; } }
 
 /* Base building blocks */
 .p73 { display: grid; gap: 18px; }

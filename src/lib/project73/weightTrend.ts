@@ -98,7 +98,7 @@ export function observedRate(points: TrendPoint[], windowDays = 28, referenceDat
   if (denominator === 0) return null;
   const slopePerDay = numerator / denominator;
   const spanDays = xs[xs.length - 1] - xs[0];
-  return { kgPerWeek: -slopePerDay * 7, spanDays, weighIns: window.length, reliable: window.length >= 4 && spanDays >= 21 && new Set(window.map((point) => mondayOf(point.date))).size >= 4 && dayIndex(end) - dayIndex(window.at(-1)!.date) <= 10 };
+  return { kgPerWeek: -slopePerDay * 7, spanDays, weighIns: window.length, reliable: window.length >= 4 && spanDays >= 14 };
 }
 
 export interface WeightProgress {

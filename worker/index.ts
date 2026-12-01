@@ -5,8 +5,9 @@ import { lookupExternalBarcode, searchExternalFoods } from './foodProviders';
 import { PROJECT75_PROGRESS_PHOTOS_SCHEMA, PROJECT75_USER_DATA_SCHEMA } from '../db/schema';
 import { deleteProject73Data, handleProject73, type Project73Env } from './project73/routes';
 import { aiProvider, handleAssistant, type AssistantEnv } from './project73/assistant';
-import { handleFoodPlanner } from './foodPlanner/service';
-import { handlePlannerMcp } from './foodPlanner/mcp';
+import { handlePlanner } from './project73/plannerRoutes';
+import { handlePlannerMcp } from './project73/plannerMcp';
+import { runScheduled } from './project73/plannerRun';
 
 interface R2ObjectBody { body: ReadableStream<Uint8Array> }
 interface R2Bucket {
@@ -412,9 +413,6 @@ async function deleteAccountData(request: Request, env: Env) {
 export default {
   async fetch(request: Request, env: Env) {
     const url = new URL(request.url);
-    if (url.pathname === '/mcp' && request.method === 'POST') return handlePlannerMcp(request, env);
-    const foodPlanner = await handleFoodPlanner(request, env, authenticatedUserId(request));
-    if (foodPlanner) return foodPlanner;
     if (url.pathname === '/api/data' && request.method === 'GET') return getUserData(request, env);
     if (url.pathname === '/api/data' && request.method === 'PUT') return putUserData(request, env);
     if (url.pathname.startsWith('/api/data')) return json({ code: 'not_found' }, 404);
@@ -443,8 +441,19 @@ export default {
       if (!isSameSite(request)) return json({ code: 'forbidden' }, 403);
       return handleAssistant(request, env, authenticatedUserId(request));
     }
+    if (url.pathname === '/mcp' && request.method === 'POST') return handlePlannerMcp(request, env, authenticatedUserId(request));
+    const planner = await handlePlanner(request, env, authenticatedUserId(request));
+    if (planner) return planner;
     const project73 = await handleProject73(request, env, authenticatedUserId(request));
     if (project73) return project73;
     return new Response(null, { status: 404 });
+  },
+  /**
+   * Cron trigger (see wrangler.jsonc): plans the current cycle for every user whose cycle is due,
+   * also when the app is closed. Duplicate runs are blocked per user and cycle; missed cycles are
+   * never back-filled.
+   */
+  async scheduled(_controller: unknown, env: Env, context: { waitUntil(promise: Promise<unknown>): void }) {
+    context.waitUntil(runScheduled(env));
   },
 };

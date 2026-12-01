@@ -21,7 +21,7 @@ export function OnboardingFlow({ controller }: OnboardingFlowProps) {
   const today = toDateKey();
   const [step, setStep] = useState(0);
   const [name, setName] = useState(data.profile.name);
-  const [weight, setWeight] = useState(String(data.metabolicSettings.baselineWeightKg).replace('.', ','));
+  const [weight, setWeight] = useState('85,5');
   const [goal, setGoal] = useState(String(data.profile.goalWeightKg).replace('.', ','));
   const [age, setAge] = useState(String(data.profile.age));
   const [height, setHeight] = useState(String(data.profile.heightCm));
@@ -42,7 +42,7 @@ export function OnboardingFlow({ controller }: OnboardingFlowProps) {
     const profile = { ...data.profile, name: name.trim(), age: basics.age, heightCm: basics.heightCm, sex, goalWeightKg: basics.goalWeightKg, trainingDays };
     controller.saveWeight(today, Math.round(basics.weightKg * 10) / 10);
     controller.completeOnboarding(profile, data.coachingSettings, basics.weightKg);
-    controller.apply(updateMetabolicSettings({ activityFactor: activity, baselineWeightKg: basics.weightKg, timeframeMonths: parse(months) || 12, previousGoalWeightKg: data.metabolicSettings.previousGoalWeightKg }, today));
+    controller.apply(updateMetabolicSettings({ activityFactor: activity, timeframeMonths: parse(months) || 12, previousGoalWeightKg: data.metabolicSettings.previousGoalWeightKg }, today));
     controller.apply(updatePlanningPreferences({ allergens }));
     controller.apply(recalculateTargets(today));
     if (planNow) controller.apply(createPlan(today, data.planningPreferences.horizonDays, today));
@@ -87,7 +87,7 @@ export function OnboardingFlow({ controller }: OnboardingFlowProps) {
               <div className="stat"><small>Verwacht tempo</small><strong>{nlNumber(recommendation.expectedKgPerWeek, 2)} kg/wk</strong><em>{recommendation.forecasts.target.date ? `doel rond ${longDate(recommendation.forecasts.target.date)}` : ''}</em></div>
             </div>
             {recommendation.warnings.filter((warning) => warning.code === 'slow_timeframe' || warning.severity === 'warning').map((warning) => <div key={warning.code} className={`notice ${warning.severity === 'warning' ? 'warn' : 'info'}`}><div><strong>{warning.message}</strong></div></div>)}
-            <p className="muted small" style={{ margin: 0 }}>Berekend met Mifflin-St Jeor, met een rustig starttekort van maximaal 15%. Na zes meetweken komt er zo nodig een klein voorstel; jij beslist.</p>
+            <p className="muted small" style={{ margin: 0 }}>Berekend met de Mifflin-St Jeor-formule. Het blijft een schatting: na een paar weken wegen stuurt de app bij op basis van je echte trend.</p>
           </div>
         ) : null}
 
@@ -103,7 +103,7 @@ export function OnboardingFlow({ controller }: OnboardingFlowProps) {
               <h3 style={{ margin: '0 0 8px' }}>Trainingsdagen <span className="muted small">(thuis, 2–3 keer per week)</span></h3>
               <div className="chip-set">{weekdays.map((day) => <button key={day} type="button" className={`chip-toggle${trainingDays.includes(day) ? ' on' : ''}`} aria-pressed={trainingDays.includes(day)} onClick={() => setTrainingDays((current) => current.includes(day) ? current.filter((item) => item !== day) : [...current, day])}>{weekdayLabels[day]}</button>)}</div>
             </div>
-            <label className="switch"><span>Plan meteen mijn eerste {data.planningPreferences.horizonDays} dagen<p>Gevarieerde maaltijden, maximaal {data.planningPreferences.maxPrepMinutes} minuten actief koken, met een budget van €{data.planningPreferences.groceryBudgetEur} per drie dagen.</p></span><input type="checkbox" checked={planNow} onChange={(event) => setPlanNow(event.target.checked)} /></label>
+            <label className="switch"><span>Plan meteen mijn eerste {data.planningPreferences.horizonDays} dagen<p>Simpele maaltijden van maximaal {data.planningPreferences.maxPrepMinutes} minuten, met restjes voor de lunch.</p></span><input type="checkbox" checked={planNow} onChange={(event) => setPlanNow(event.target.checked)} /></label>
           </div>
         ) : null}
 

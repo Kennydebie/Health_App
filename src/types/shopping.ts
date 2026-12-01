@@ -31,7 +31,6 @@ export interface ProductDetails {
 export interface RequirementMealRef { mealId: string; date: string; recipeName: string; amount: number }
 
 export interface IngredientRequirement {
-  category?: 'food' | 'drink' | 'household';
   ingredientId: string;
   name: string;
   unit: IngredientUnit;
@@ -56,7 +55,6 @@ export interface RankedCandidate {
 }
 
 export interface ShoppingItem {
-  category?: 'food' | 'drink' | 'household';
   ingredientId: string;
   name: string;
   unit: IngredientUnit;
@@ -87,8 +85,6 @@ export interface ShoppingTotals {
   packageCount: number;
   unavailableCount: number;
   noMatchCount: number;
-  foodDrinkCostCents?: number;
-  householdCostCents?: number;
 }
 
 export interface ShoppingPlan {
@@ -100,9 +96,6 @@ export interface ShoppingPlan {
   version: number;
   mode: 'balanced' | 'cheapest';
   budgetCents: number | null;
-  /** Source account/menu freshness. Older plans must be rebuilt before changing the cart. */
-  sourceFingerprint?: string;
-  fromDate?: string;
   items: ShoppingItem[];
   totals: ShoppingTotals;
   /** Units this app placed in the Picnic cart for this plan, per product (for safe re-syncs). */
@@ -121,7 +114,6 @@ export interface CartLine {
 }
 
 export interface CartSnapshot {
-  cartId?: string;
   lines: CartLine[];
   totalCents: number;
   totalCount: number;
@@ -129,16 +121,19 @@ export interface CartSnapshot {
   mts: number | null;
   minimumOrderValueCents: number | null;
   selectedSlotId: string | null;
+  /** Sum of fees reported by Picnic (delivery/service fees, credits); undefined when unknown. */
+  feesCents?: number | null;
+  /** Deposits (statiegeld) reported by Picnic; undefined when unknown. */
+  depositCents?: number | null;
   source: ProductSource;
-  depositsCents?: number | null;
-  fees?: Array<{ type: string; name: string; amount: number }>;
 }
 
+/** One completed Picnic order, read from the delivery history (picnic-api delivery.getDelivery). */
 export interface CompletedPurchase {
   id: string;
   deliveryId: string;
   deliveredAt: string;
-  lines: Array<{ productId: string; name: string; count: number; unitQuantity: string; priceCents: number }>;
+  lines: Array<{ productId: string; name: string; count: number; unitQuantity: string }>;
 }
 
 export interface CartOperation {

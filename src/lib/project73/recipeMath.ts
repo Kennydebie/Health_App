@@ -81,9 +81,9 @@ export function mealNutrition(recipe: Recipe, servings: number, lookup: Ingredie
   const scaled = scaleRecipe(recipe, servings, lookup);
   const detailed = scaled.map((item) => {
     const verifiedPer100 = overrides[item.ingredient.id];
-    const per100 = verifiedPer100?.fiberKnown === false ? { ...verifiedPer100, fiber: item.ingredient.per100.fiber } : verifiedPer100 ?? item.ingredient.per100;
+    const per100 = verifiedPer100 ?? item.ingredient.per100;
     const base = nutritionBaseAmount(item.ingredient, item.amount);
-    return { ...item, totals: nutritionForAmount(per100, base, item.ingredient.isFruitOrVegetable), verified: Boolean(verifiedPer100) && verifiedPer100?.fiberKnown !== false };
+    return { ...item, totals: nutritionForAmount(per100, base, item.ingredient.isFruitOrVegetable), verified: Boolean(verifiedPer100) };
   });
   return {
     totals: addTotals(detailed.map((item) => item.totals)),

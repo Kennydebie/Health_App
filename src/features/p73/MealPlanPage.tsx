@@ -9,17 +9,25 @@ import { PageSkeleton } from '../../components/Visuals';
 import { toDateKey } from '../../lib/date';
 import { createPlan, regeneratePlanDay, replacePlannedMeal, reuseRecipe, setMealServings, toggleFavoriteRecipe, toggleMealLock } from '../../lib/project73/actions';
 import { activePlan, allRecipes, mealDetails, mealsOn, plannedDayTotals, plannerContext } from '../../lib/project73/selectors';
-import { eligibleRecipes, evaluatePlanQuality, planDates, SLOT_LABELS } from '../../lib/project73/mealPlanner';
+import { eligibleRecipes, planDates, SLOT_LABELS } from '../../lib/project73/mealPlanner';
 import { formatAmount } from '../../lib/project73/recipeMath';
-import { dayLabel, euro, nlNumber, shortDate } from '../../lib/project73/format';
-import { PlanningGuide } from './PlanningGuide';
+import { dayLabel, nlNumber, shortDate } from '../../lib/project73/format';
 import type { MealSlot, PlannedMeal } from '../../types/project73';
 import { EatenControls } from './MealRow';
+import { replacePlannerMeal } from '../../lib/foodPlanner/actions';
+import { plannerState } from '../../lib/foodPlanner/cycle';
+import type { AppData } from '../../types/models';
+
+/** Meals of a Food Planner cycle are replaced by the cycle engine (variety, budget, signals). */
+function isCycleMeal(data: AppData, mealId: string) {
+  const plan = data.mealPlans.find((item) => item.meals.some((meal) => meal.id === mealId));
+  return Boolean(plan && plannerState(data).cycles.some((cycle) => cycle.mealPlanId === plan.id));
+}
 import { Notice, TargetBar } from './ui';
 
 const FoodPage = lazy(() => import('../FoodPage').then((module) => ({ default: module.FoodPage })));
 
-const METHOD_LABELS: Record<string, string> = { no_cook: 'Zonder koken', oven: 'Oven', airfryer: 'Airfryer', pan: 'Pan', microwave: 'Magnetron', stovetop: 'Kookplaat' };
+const METHOD_LABELS: Record<string, string> = { no_cook: 'Zonder koken', oven: 'Oven', airfryer: 'Airfryer', pan: 'Pan', microwave: 'Magnetron', stovetop: 'Kookplaat', grill: 'Grillpan', one_pan: 'Eén pan', slow: 'Langzaam garen' };
 
 function availabilityFor(shopping: ShoppingController, ingredientId: string) {
   const item = shopping.plan?.items.find((entry) => entry.ingredientId === ingredientId);
@@ -72,7 +80,7 @@ function MealCard({ meal, controller, shopping, onChoose }: { meal: PlannedMeal;
             <button type="button" disabled={!editable || leftover} onClick={() => controller.apply(setMealServings(meal.id, meal.servings + 0.25))} aria-label="Grotere portie">+</button>
           </div>
           <button type="button" className="p73-btn ghost small" disabled={!editable} aria-pressed={meal.locked} onClick={() => controller.apply(toggleMealLock(meal.id))}>{meal.locked ? <Lock size={14} /> : <LockOpen size={14} />}{meal.locked ? 'Vast' : 'Vastzetten'}</button>
-          <button type="button" className="p73-btn ghost small" disabled={!editable || meal.locked} onClick={() => controller.apply(replacePlannedMeal(meal.id, today))}><Shuffle size={14} />Vervang</button>
+          <button type="button" className="p73-btn ghost small" disabled={!editable || meal.locked} onClick={() => controller.apply(isCycleMeal(data, meal.id) ? replacePlannerMeal(meal.id) : replacePlannedMeal(meal.id, today))}><Shuffle size={14} />Vervang</button>
           <button type="button" className="p73-btn ghost small" disabled={!editable || meal.locked} onClick={onChoose}><Search size={14} />Kies zelf</button>
         </div>
         <EatenControls meal={meal} controller={controller} />
@@ -91,7 +99,7 @@ function MealCard({ meal, controller, shopping, onChoose }: { meal: PlannedMeal;
           })}
         </ul>
         <ol className="steps">{recipe.steps.map((step) => <li key={step}>{step}</li>)}</ol>
-        <p className="muted small" style={{ margin: '8px 0 0' }}>Hoeveelheden zijn rauw of droog gewogen; bonen en linzen uit blik weeg je uitgelekt. Dit is {nlNumber(meal.servings, 2).replace(/,?0+$/, '')} portie. {recipe.batchFriendly && data.planningPreferences.allowLeftovers ? 'Een extra portie kan als toegestaan restje.' : 'Ingrediënten mogen terugkomen in een ander gerecht; identieke maaltijden worden vermeden.'}</p>
+        <p className="muted small" style={{ margin: '8px 0 0' }}>Hoeveelheden zijn rauw of droog gewogen, voor {nlNumber(meal.servings, 2).replace(/,?0+$/, '')} portie. {recipe.batchFriendly ? 'Kook gerust een extra portie voor morgen.' : ''}</p>
       </details>
     </article>
   );
@@ -138,8 +146,6 @@ export function MealPlanPage({ controller, shopping, navigate, tab, setTab }: { 
   const day = selected && dates.includes(selected) ? selected : dates.includes(today) ? today : dates[0] ?? today;
   const meals = mealsOn(data, day);
   const totals = plannedDayTotals(data, day);
-  const quality = useMemo(() => plan ? evaluatePlanQuality(plan, plannerContext(data, today)) : null, [plan, data, today]);
-  const foodGroups = quality?.days.find((item) => item.date === day);
   const recipesUsed = useMemo(() => allRecipes(data).length, [data]);
 
   const generate = () => {
@@ -173,8 +179,6 @@ export function MealPlanPage({ controller, shopping, navigate, tab, setTab }: { 
         </div>
       </header>
       <div className="subnav" role="tablist"><button type="button" role="tab" aria-selected className="active">Plan</button><button type="button" role="tab" aria-selected={false} onClick={() => setTab('log')}>Logboek</button></div>
-      <div className="p73-card p73-plan-contract"><strong>Jouw afspraken</strong><p>Geen identieke maaltijden binnen {data.planningPreferences.repeatWindowDays} dagen · {data.planningPreferences.groceryBudgetEur === null ? 'geen budgetlimiet' : `${euro(data.planningPreferences.groceryBudgetEur * 100)} per ${data.planningPreferences.budgetPeriodDays} dagen aan hele verpakkingen`} · {data.planningPreferences.flexibleSnack ? 'ruimte voor een klein genietmoment binnen je calorieën' : 'geen gepland genietmoment'}.</p><p className="muted">Gegeten en vastgezette maaltijden blijven bewaard. Na een doelwijziging worden toekomstige vrije porties opnieuw berekend; vernieuw daarna je boodschappen.</p></div>
-      {quality?.warnings.length ? <details className="p73-card p73-quality-warning"><summary>{quality.warnings.length} aandachtspunt(en) bij dit plan</summary><ul>{quality.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></details> : null}
 
       {!plan ? (
         <div className="p73-card"><div className="empty-p73"><ChefHat size={34} /><h3>Nog geen plan</h3><p>Kies 3 of 7 dagen. De app kiest uit {recipesUsed} simpele recepten, deelt ingrediënten tussen maaltijden en plant restjes in, zodat je minder kookt en minder weggooit.</p><button type="button" className="p73-btn primary" onClick={generate}>Plan mijn maaltijden</button></div></div>
@@ -204,15 +208,12 @@ export function MealPlanPage({ controller, shopping, navigate, tab, setTab }: { 
                   <TargetBar label="Koolhydraten" value={totals.carbs} target={data.profile.carbTarget} unit="g" />
                   <TargetBar label="Vet" value={totals.fat} target={data.profile.fatTarget} unit="g" />
                   <TargetBar label="Vezels" value={totals.fiber} target={data.metabolicSettings.overrides.fiber ?? 30} unit="g" />
-                  <TargetBar label="Groente" value={foodGroups?.vegetablesGrams ?? 0} target={250} unit="g" />
-                  <TargetBar label="Fruit" value={foodGroups?.fruitGrams ?? 0} target={200} unit="g" />
+                  <TargetBar label="Groente en fruit" value={totals.fruitVegGrams} target={450} unit="g" />
                 </div>
                 {meals.some((meal) => mealDetails(data, meal)?.nutrition.hasEstimates) ? <p className="muted small" style={{ margin: '12px 0 0' }}>Waarden met “deels geschat” zijn berekend uit standaardwaarden per 100 g. Zodra Picnic-producten met etiket gekoppeld zijn, rekent de app daarmee.</p> : null}
               </article>
               <article className="p73-card">
                 <h2>Boodschappen voor dit plan</h2>
-                <p><strong>{quality?.estimatedCostCents == null ? 'Prijsraming onvolledig' : `Raming hele verpakkingen: ${euro(quality.estimatedCostCents)}`}</strong></p>
-                <p className="muted small">Indicatieve huismerkprijzen, geen live Picnic-prijzen. Je voorraad is afgetrokken. De echte verpakkingstotaalprijs wordt vóór mandjesynchronisatie getoetst aan je budget; bezorgkosten en statiegeld komen daar mogelijk bij.</p>
                 <p className="muted small" style={{ margin: '6px 0 14px' }}>De app telt alle ingrediënten op, trekt je voorraad af en zoekt passende verpakkingen.</p>
                 <button type="button" className="p73-btn primary block" onClick={() => navigate('shopping', 'prepare')}>Zoek boodschappen bij Picnic</button>
               </article>
@@ -225,7 +226,6 @@ export function MealPlanPage({ controller, shopping, navigate, tab, setTab }: { 
         if (picker.mealId) controller.apply(replacePlannedMeal(picker.mealId, today, recipeId));
         else controller.apply(reuseRecipe(recipeId, day, picker.slot, today));
       }} /> : null}
-      <PlanningGuide />
     </section>
   );
 }

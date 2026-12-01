@@ -76,7 +76,7 @@ export function parseNutritionRows(rows: Array<{ label: string; value: string | 
   const fat = parseNumberValue(find(/^vet|vetten/)?.value ?? null, 'g');
   const fiber = parseNumberValue(find(/vezel/)?.value ?? null, 'g');
   if (kcal == null || protein == null || carbs == null || fat == null) return null;
-  return { kcal, protein, carbs, fat, fiber: fiber ?? 0, fiberKnown: fiber !== null };
+  return { kcal, protein, carbs, fat, fiber: fiber ?? 0 };
 }
 
 export function createLiveAdapter(options: LiveOptions): PicnicAdapter {
@@ -124,7 +124,6 @@ export function createLiveAdapter(options: LiveOptions): PicnicAdapter {
     async getCart() {
       const cart = await withReadRetry(() => client.cart.getCart());
       return {
-        cartId: cart.id,
         lines: cart.items.map((item) => ({
           productId: item.productId,
           name: item.name,
@@ -139,9 +138,9 @@ export function createLiveAdapter(options: LiveOptions): PicnicAdapter {
         mts: cart.mts,
         minimumOrderValueCents: cart.minimumOrderValue,
         selectedSlotId: cart.selectedSlot?.slotId ?? null,
+        feesCents: Array.isArray(cart.fees) ? cart.fees.reduce((sum, fee) => sum + (Number.isFinite(fee.amount) ? fee.amount : 0), 0) : null,
+        depositCents: Number.isFinite(cart.depositTotal) ? cart.depositTotal : null,
         source: 'picnic',
-        depositsCents: cart.depositTotal,
-        fees: cart.fees,
       } satisfies CartSnapshot;
     },
     async addToCart(productId, count) {
@@ -167,13 +166,19 @@ export function createLiveAdapter(options: LiveOptions): PicnicAdapter {
       await guard(() => client.cart.setDeliverySlot(slotId));
     },
     async readCompletedPurchases() {
+      // delivery.getDeliverySummaries / getDelivery are picnic-api's order history (read-only).
       const summaries = await withReadRetry(() => client.delivery.getDeliverySummaries(['COMPLETED']));
       const purchases = [];
-      for (const summary of summaries.filter((item) => item.status === 'COMPLETED').slice(0, 20)) {
+      for (const summary of summaries.filter((item) => item.status === 'COMPLETED').slice(0, 6)) {
         const delivery = await withReadRetry(() => client.delivery.getDelivery(summary.id));
         if (delivery.status !== 'COMPLETED') continue;
         for (const order of delivery.orders.filter((item) => item.status === 'COMPLETED')) {
-          purchases.push({ id: order.id, deliveryId: delivery.id, deliveredAt: delivery.windowEnd ?? delivery.creationTime, lines: order.items.map((item) => ({ productId: item.productId, name: item.name, count: item.quantity, unitQuantity: item.unitQuantity, priceCents: item.quantity > 0 ? Math.round(item.displayPrice / item.quantity) : item.displayPrice })) });
+          purchases.push({
+            id: order.id,
+            deliveryId: delivery.id,
+            deliveredAt: delivery.windowEnd ?? order.creationTime,
+            lines: order.items.map((item) => ({ productId: item.productId, name: item.name, count: item.quantity, unitQuantity: item.unitQuantity })),
+          });
         }
       }
       return purchases;
