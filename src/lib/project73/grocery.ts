@@ -86,9 +86,20 @@ export function conflictingAllergens(details: Pick<ProductDetails, 'allergensCon
   return avoid.filter((allergen) => ALLERGEN_WORDS[allergen].some((word) => termMatches(listed, word)));
 }
 
+/**
+ * Reject terms also match inside Dutch compound words ("poeder" rejects "paprikapoeder", "water"
+ * rejects "bruiswater"). Short terms (3 letters or fewer) keep the normal word match.
+ */
+export function rejectTermMatches(name: string, term: string) {
+  const normalizedTerm = normalizeText(term);
+  if (normalizedTerm.length <= 3) return termMatches(name, term);
+  if (normalizedTerm.includes(' ') || /[^a-z0-9]/.test(normalizedTerm)) return normalizeText(name).includes(normalizedTerm);
+  return tokens(name).some((token) => token.includes(normalizedTerm));
+}
+
 export function isAcceptableProduct(ingredient: Ingredient, product: Pick<ProductCandidate, 'name' | 'brand'>) {
   const name = `${product.name}`;
-  if (ingredient.rejectAny?.some((term) => termMatches(name, term))) return false;
+  if (ingredient.rejectAny?.some((term) => rejectTermMatches(name, term))) return false;
   if (ingredient.matchAny?.length && !ingredient.matchAny.some((term) => termMatches(name, term))) return false;
   return true;
 }
