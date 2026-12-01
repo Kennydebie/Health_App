@@ -68,7 +68,6 @@ export function PlannerImage({ kind = 'meal', recipe, category, src, productId, 
   const sources = photoSources(kind, recipe, src, showAttribution, productId);
   // Keep failed requests local to this mounted image, never in account-independent storage.
   const [unavailable, setUnavailable] = useState<string[]>([]);
-  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const active = sources.find((source) => !unavailable.includes(source.url));
   const name = label ?? recipe?.name ?? '';
   const { Icon, tone } = kind === 'product' ? productIcon(category, name) : { Icon: UtensilsCrossed, tone: 'produce' };
@@ -77,8 +76,7 @@ export function PlannerImage({ kind = 'meal', recipe, category, src, productId, 
   const metadata = active?.metadata;
   const picture = <span className={`planner-picture planner-picture--${kind} planner-picture--${tone} ${showAttribution ? '' : className}`}>
     <span className="planner-picture__fallback" aria-hidden="true"><Icon /></span>
-    {active ? <img key={active.url} src={active.url} alt={active.generated && loadedUrl === active.url ? `AI-illustratie van ${name}` : kind === 'meal' && !active.illustration ? name : ''} loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : undefined} decoding="async" referrerPolicy="no-referrer" onLoad={() => setLoadedUrl(active.url)} onError={() => setUnavailable((previous) => previous.includes(active.url) ? previous : [...previous, active.url])} /> : null}
-    {active?.generated && loadedUrl === active.url ? <span className="planner-picture__label planner-picture__label--ai">AI-<wbr />illustratie</span> : null}
+    {active ? <img key={active.url} src={active.url} alt={active.generated ? `AI-illustratie van ${name}` : kind === 'meal' && !active.illustration ? name : ''} loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : undefined} decoding="async" referrerPolicy="no-referrer" onError={() => setUnavailable((previous) => previous.includes(active.url) ? previous : [...previous, active.url])} /> : null}
     {kind === 'meal' && (!active || active.illustration) ? <span className="planner-picture__label">Sfeerbeeld</span> : null}
   </span>;
   if (!showAttribution) return picture;

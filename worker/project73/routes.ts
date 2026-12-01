@@ -641,7 +641,7 @@ export async function deleteProject73Data(request: Request, env: Project73Env, d
   if (!env.DB) return json({ code: 'persistence_unavailable' }, 503);
   await disconnect(env, deps, userId);
   await store.deleteProject73UserData(env.DB, userId, `u:${await sha256Hex(userId)}:`);
-  await deleteProductImages(env.DB, env.MEDIA, userId);
+  await deleteProductImages(env.MEDIA, userId);
   await deleteCulinaryProductData(env.DB, userId);
   await deleteCulinaryRecipeData(env.DB, userId);
   resetMockState(userId);
