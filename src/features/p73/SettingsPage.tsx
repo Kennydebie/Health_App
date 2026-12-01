@@ -12,7 +12,7 @@ import { api, friendlyError } from '../../lib/project73/api';
 import { kg, longDate, nlNumber } from '../../lib/project73/format';
 import { LOCAL_DATA_KEY, LOCAL_MIGRATION_BACKUP_KEY, LOCAL_MIGRATION_VERIFIED_KEY } from '../../repository/project75Repository';
 import type { Allergen, DietTag, PlanningPreferences } from '../../types/project73';
-import { Notice, Spinner, Stat } from './ui';
+import { Notice, SignInLink, Spinner, Stat } from './ui';
 
 const ProfilePage = lazy(() => import('../ProfilePage').then((module) => ({ default: module.ProfilePage })));
 
@@ -222,7 +222,7 @@ function PicnicTab({ shopping }: { shopping: ShoppingController }) {
       <article className="p73-card p73-span-7">
         <div className="p73-card-head"><div><h2>Picnic-account</h2><p>Je inloggegevens gaan alleen naar de server van deze app en direct door naar Picnic. Je wachtwoord wordt nooit opgeslagen; alleen een versleutelde sessiesleutel.</p></div><PlugZap size={22} color="var(--muted)" /></div>
         {!status ? <Spinner /> : status.mode === 'mock' ? <Notice tone="info" title="Demo-modus">Deze server draait zonder Picnic-koppeling (PICNIC_MODE=mock). Producten en prijzen zijn voorbeelden.</Notice> : null}
-        {shopping.signedOut ? <Notice tone="warn" title="Log eerst in bij de app">Picnic koppelen kan alleen met een account, zodat je sleutel veilig aan jou gebonden is.</Notice> : null}
+        {shopping.signedOut ? <Notice tone="warn" title="Log eerst in bij de app">Picnic koppelen kan alleen met een account, zodat je sleutel veilig aan jou gebonden is.<br /><SignInLink /></Notice> : null}
         {status?.mode === 'live' && !status.encryptionConfigured ? <Notice tone="bad" title="Server niet geconfigureerd">PICNIC_TOKEN_ENCRYPTION_KEY ontbreekt. Zie de README.</Notice> : null}
         {message ? <div style={{ margin: '12px 0' }}><Notice tone={message.tone} title={message.text} /></div> : null}
 

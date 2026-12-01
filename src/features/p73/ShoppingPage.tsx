@@ -11,7 +11,7 @@ import { plannerContext } from '../../lib/project73/selectors';
 import { describeQuantity } from '../../lib/project73/units';
 import { euro, nlNumber, shortDate, timeWindow } from '../../lib/project73/format';
 import type { ShoppingItem } from '../../types/shopping';
-import { DemoBanner, Notice, Spinner } from './ui';
+import { DemoBanner, Notice, SignInLink, Spinner } from './ui';
 
 const STATUS_TEXT: Record<ShoppingItem['status'], string> = {
   matched: '', unavailable: 'Niet leverbaar', no_match: 'Geen passend product', covered_by_pantry: 'In voorraad', staple_at_home: 'Basisvoorraad', removed: 'Niet bestellen', search_failed: 'Zoeken mislukt',
@@ -164,7 +164,7 @@ export function ShoppingPage({ controller, shopping, navigate, intent, clearInte
         <div className="shop-steps" aria-label="Stappen">{steps.map((step, index) => <span key={step.label} className={step.done ? 'done' : index === currentStep ? 'current' : ''}>{step.done ? <Check size={13} /> : `${index + 1}.`} {step.label}</span>)}</div>
       </header>
 
-      {shopping.signedOut ? <Notice tone="warn" title="Niet ingelogd">Log in om producten te zoeken en je mandje te vullen. Je boodschappenlijst hieronder werkt ook zonder account.</Notice> : null}
+      {shopping.signedOut ? <Notice tone="warn" title="Niet ingelogd">Log in om producten te zoeken en je mandje te vullen. Je boodschappenlijst hieronder werkt ook zonder account.<br /><SignInLink /></Notice> : null}
       {status?.mode === 'mock' ? <DemoBanner>De server draait in demo-modus. Producten en prijzen zijn voorbeelden; er wordt niets bij Picnic besteld.</DemoBanner> : null}
       {needsDemoChoice && !plan ? <Notice tone="info" title="Picnic nog niet gekoppeld">Koppel je account in Instellingen om echte producten en prijzen te zien, of bekijk eerst een demo.</Notice> : null}
       {status?.connection?.status === 'expired' ? <Notice tone="warn" title="Picnic-sessie verlopen">Log opnieuw in via Instellingen → Picnic.</Notice> : null}
