@@ -51,6 +51,16 @@ export function setStock(itemId: string, status: 'out' | 'low' | 'present', at =
   };
 }
 
+/** Several questions at once ("Alles: Ja"). */
+export function answerQuestions(questionIds: string[], answer: QuestionAnswer, at = nowIso()): Transform {
+  return (data) => questionIds.reduce((next, id) => answerQuestion(id, answer, at)(next), data);
+}
+
+/** Several stock items at once ("Selectie: op"). */
+export function setStockMany(itemIds: string[], status: 'out' | 'low' | 'present', at = nowIso()): Transform {
+  return (data) => itemIds.reduce((next, id) => setStock(id, status, at)(next), data);
+}
+
 /** Spice set-up: "Ik heb de meeste standaardkruiden", with the exceptions the user ticks. */
 export function completeSpiceSetup(missing: string[], at = nowIso()): Transform {
   return (data) => {
