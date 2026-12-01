@@ -186,6 +186,26 @@ describe('daily account-scoped planner image refresh', () => {
     expect(await readExactRecipeImage(db, USER, recipe(1).key)).toBeNull();
   });
 
+  it('does not charge a new-day provider request to a reservation made just before midnight', async () => {
+    const { db, env } = await fixture([recipe(1)]);
+    let wall = Date.parse('2026-12-01T22:59:59Z');
+    const started = new Date(wall);
+    vi.spyOn(Date, 'now').mockImplementation(() => wall);
+    const original = db.prepare.bind(db);
+    vi.spyOn(db, 'prepare').mockImplementation((query) => {
+      const statement = original(query);
+      if (query.includes('SELECT 1 AS active')) {
+        const first = statement.first.bind(statement);
+        statement.first = async <T>() => { wall += 2000; return first<T>(); };
+      }
+      return statement;
+    });
+    const result = await runDailyPlannerImages(env, USER, { now: started, maxAttempts: 1 });
+    expect(result.attempted).toBe(0);
+    expect(result.errors).toContain('image_day_changed');
+    expect(mocks.generate).not.toHaveBeenCalled();
+  });
+
   it('deletes only the requested account ledger', async () => {
     const { db, env } = await fixture([recipe(1)]);
     await runDailyPlannerImages(env, USER, { now });

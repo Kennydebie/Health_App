@@ -142,6 +142,11 @@ export async function runDailyPlannerImages(env: PlannerImageRefreshEnv, userId:
     const outcomes = await Promise.all(claims.map(async (claimed) => {
       try {
         if (!await activeClaim(db, userId, claimed, nowMs())) return { stale: true };
+        // A request that reaches the provider after midnight must use a new day's reservation.
+        if (amsterdamDate(new Date(nowMs())) !== date) {
+          await finish(db, userId, claimed, 'failed', nowMs(), 'image_day_changed');
+          return { error: 'image_day_changed' };
+        }
         result.attempted += 1;
         const bytes = await generatePlannerImage(env.OPENAI_API_KEY!, claimed.work, options.fetcher);
         if (!await beginSave(db, userId, claimed, nowMs())) return { stale: true };
